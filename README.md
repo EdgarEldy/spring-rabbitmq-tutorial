@@ -120,7 +120,7 @@ A small, hand-rolled JWT setup, not a dedicated `auth-service` nor Spring Cloud 
                                                      │     priority set from Order.priority
                                                      │          │
                                                      │          ▼
-                                                     │     stock-decrement-queue (quorum,
+                                                     │     stock-decrement-queue (classic,
                                                      │     priority-aware) ──▶ inventory-service
                                                      │
                                                      ├─▶ order-notifications-exchange (fanout)
