@@ -1,0 +1,106 @@
+name: spring-rabbitmq-tutorial
+
+# Reuses the already-running shared "postgres" container (dev_default network,
+# superuser credentials in .env) instead of starting a second PostgreSQL instance.
+# order_db and inventory_db are created inside it by db-init on first run.
+networks:
+  dev_default:
+    external: true
+
+services:
+  db-init:
+    image: postgres:16
+    container_name: srt-db-init
+    restart: "no"
+    networks:
+      - dev_default
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      ORDER_DB_NAME: ${ORDER_DB_NAME:-order_db}
+      INVENTORY_DB_NAME: ${INVENTORY_DB_NAME:-inventory_db}
+    entrypoint:
+      - bash
+      - -c
+      - |
+        until pg_isready -h postgres -U "$$POSTGRES_USER"; do sleep 1; done
+        psql -h postgres -U "$$POSTGRES_USER" -tc "SELECT 1 FROM pg_database WHERE datname = '$$ORDER_DB_NAME'" | grep -q 1 \
+          || psql -h postgres -U "$$POSTGRES_USER" -c "CREATE DATABASE $$ORDER_DB_NAME"
+        psql -h postgres -U "$$POSTGRES_USER" -tc "SELECT 1 FROM pg_database WHERE datname = '$$INVENTORY_DB_NAME'" | grep -q 1 \
+          || psql -h postgres -U "$$POSTGRES_USER" -c "CREATE DATABASE $$INVENTORY_DB_NAME"
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: srt-rabbitmq
+    restart: unless-stopped
+    networks:
+      - dev_default
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  order-service:
+    build:
+      context: .
+      dockerfile: order-service/Dockerfile
+    container_name: srt-order-service
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - dev_default
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://postgres:5432/${ORDER_DB_NAME:-order_db}
+      DB_USERNAME: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+    ports:
+      - "8080:8080"
+
+  inventory-service:
+    build:
+      context: .
+      dockerfile: inventory-service/Dockerfile
+    container_name: srt-inventory-service
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - dev_default
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://postgres:5432/${INVENTORY_DB_NAME:-inventory_db}
+      DB_USERNAME: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USER:-guest}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-guest}
+    ports:
+      - "8081:8081"
+
+volumes:
+  rabbitmq-data:

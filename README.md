@@ -352,17 +352,17 @@ scope `spring-boot-tutorial`'s own `feature/core-architecture` covers for its si
 
 ### Tasks
 
-- [ ] `common-lib`: `ApiResponse<T>`, `PageResponse<T>`
-- [ ] `common-lib`: `ResourceNotFoundException`, `BusinessRuleException`, `BaseExceptionHandler` each service's own `@RestControllerAdvice` extends
-- [ ] `common-lib`: `OrderCreatedEvent` (`orderId`, `productId`, `quantity`, `priority`): the one message contract both services compile against, so a breaking change fails the whole monorepo build immediately, not silently in production
-- [ ] `common-lib`: `JwtService`: `generateToken(username)`, `validateToken(token)`, `extractUsername(token)`. HMAC-signed with a secret read from `JWT_SECRET`, used identically by `order-service` (issuing) and `inventory-service` (validating only)
-- [ ] Per service (`order-service` and `inventory-service`): `OpenApiConfig` (title, description, version), Actuator exposing `health`/`info`/`metrics`, `application.yml` plus `-dev`/`-test`/`-prod` profiles
-- [ ] Per service: `GlobalExceptionHandler` (`@RestControllerAdvice` extending `common-lib`'s `BaseExceptionHandler`), wired early even though the only exceptions it can see yet are `ResourceNotFoundException`/`BusinessRuleException`/validation errors
-- [ ] Flyway `V1__init_schema.sql` for `order_db` (`categories`, `products`, `customers`, `orders`, `users` tables with FKs) and a separate `V1__init_schema.sql` for `inventory_db` (`stock` table), created before any JPA entity exists for them
-- [ ] `Dockerfile` per service (multi-stage: Maven build, then a JRE-only runtime image)
-- [ ] `docker-compose.yml`: `order-service` + `inventory-service` + PostgreSQL (two databases) + RabbitMQ (with the management plugin), reading `.env`
-- [ ] `.env.example`: `JWT_SECRET`, `DB_*` for both services, `RABBITMQ_*`
-- [ ] `.github/workflows/ci.yml`: builds and tests the Maven reactor on every push/PR
+- [x] `common-lib`: `ApiResponse<T>`, `PageResponse<T>`
+- [x] `common-lib`: `ResourceNotFoundException`, `BusinessRuleException`, `BaseExceptionHandler` each service's own `@RestControllerAdvice` extends
+- [x] `common-lib`: `OrderCreatedEvent` (`orderId`, `productId`, `quantity`, `priority`): the one message contract both services compile against, so a breaking change fails the whole monorepo build immediately, not silently in production
+- [x] `common-lib`: `JwtService`: `generateToken(username)`, `validateToken(token)`, `extractUsername(token)`. HMAC-signed with a secret read from `JWT_SECRET`, used identically by `order-service` (issuing) and `inventory-service` (validating only)
+- [x] Per service (`order-service` and `inventory-service`): `OpenApiConfig` (title, description, version), Actuator exposing `health`/`info`/`metrics`, `application.yml` plus `-dev`/`-test`/`-prod` profiles
+- [x] Per service: `GlobalExceptionHandler` (`@RestControllerAdvice` extending `common-lib`'s `BaseExceptionHandler`), wired early even though the only exceptions it can see yet are `ResourceNotFoundException`/`BusinessRuleException`/validation errors
+- [x] Flyway `V1__init_schema.sql` for `order_db` (`categories`, `products`, `customers`, `orders`, `users` tables with FKs) and a separate `V1__init_schema.sql` for `inventory_db` (`stock` table), created before any JPA entity exists for them
+- [x] `Dockerfile` per service (multi-stage: Maven build, then a JRE-only runtime image)
+- [x] `docker-compose.yml`: `order-service` + `inventory-service` + RabbitMQ (with the management plugin) + the two databases created inside the host's already-running shared PostgreSQL container, reading `.env`
+- [x] `.env.example`: `JWT_SECRET`, `DB_*` for both services, `RABBITMQ_*`
+- [x] `.github/workflows/ci.yml`: builds and tests the Maven reactor on every push/PR
 
 ### Configuration notes
 
@@ -381,6 +381,10 @@ scope `spring-boot-tutorial`'s own `feature/core-architecture` covers for its si
   (with nothing behind their endpoints yet) from this branch onward, instead of only working
   once `feature/integration` finishes. `feature/integration` therefore no longer builds this
   infrastructure, only the end-to-end scenarios that exercise it.
+- **`docker-compose.yml` reuses an already-running shared PostgreSQL container** instead of
+  declaring its own, joining its Docker network and creating `order_db`/`inventory_db` inside
+  it on first run (`db-init`, a one-shot service). RabbitMQ, by contrast, still gets its own
+  container here, since nothing else in this tutorial's environment already provides one.
 
 ## feature/order-service
 
