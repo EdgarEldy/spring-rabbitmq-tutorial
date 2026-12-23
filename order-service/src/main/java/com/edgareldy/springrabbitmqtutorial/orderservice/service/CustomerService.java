@@ -2,7 +2,8 @@ package com.edgareldy.springrabbitmqtutorial.orderservice.service;
 
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.customer.CustomerRequest;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.customer.CustomerResponse;
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 /**
  * Business operations for {@code Customer}.
@@ -14,7 +15,7 @@ import java.util.List;
  */
 public interface CustomerService {
 
-    List<CustomerResponse> findAll();
+    Page<CustomerResponse> findAll(Pageable pageable);
 
     CustomerResponse findById(Long id);
 

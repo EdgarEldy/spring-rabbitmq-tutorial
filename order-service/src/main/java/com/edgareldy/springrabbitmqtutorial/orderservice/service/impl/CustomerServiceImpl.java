@@ -7,8 +7,9 @@ import com.edgareldy.springrabbitmqtutorial.orderservice.entity.Customer;
 import com.edgareldy.springrabbitmqtutorial.orderservice.mapper.CustomerMapper;
 import com.edgareldy.springrabbitmqtutorial.orderservice.repository.CustomerRepository;
 import com.edgareldy.springrabbitmqtutorial.orderservice.service.CustomerService;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,10 +31,8 @@ public class CustomerServiceImpl implements CustomerService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<CustomerResponse> findAll() {
-        return customerRepository.findAll().stream()
-                .map(customerMapper::toResponse)
-                .toList();
+    public Page<CustomerResponse> findAll(Pageable pageable) {
+        return customerRepository.findAll(pageable).map(customerMapper::toResponse);
     }
 
     @Override
