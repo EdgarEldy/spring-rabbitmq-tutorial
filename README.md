@@ -436,7 +436,7 @@ scope `spring-boot-tutorial`'s own `feature/core-architecture` covers for its si
 - [x] `OrderEventDlqConsumer`: consumes `order-events-dlq`, logs the final failure including the `x-death` header
 - [x] `JwtAuthFilter`/`SecurityConfig`: validates the bearer JWT using the same `common-lib` `JwtService` and the same `JWT_SECRET` value as `order-service`. **No login endpoint, no `users` table, no dependency on `order-service` being reachable** to validate a token
 - [x] `StockController`/`StockService.findByProductId`: the one read endpoint
-- [ ] Unit, controller, and messaging tests (manual ack happy path, DLQ routing on a simulated exception, `EXPRESS` events overtaking queued `STANDARD` ones under backlog)
+- [x] Unit, controller, and messaging tests (manual ack happy path, DLQ routing on a simulated exception, `EXPRESS` events overtaking queued `STANDARD` ones under backlog)
 
 ### Configuration notes
 
