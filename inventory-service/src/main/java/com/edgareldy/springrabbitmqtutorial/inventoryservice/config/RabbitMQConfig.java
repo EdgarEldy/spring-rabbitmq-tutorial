@@ -10,6 +10,7 @@ import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder;
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.retry.RejectAndDontRequeueRecoverer;
+import org.springframework.amqp.support.converter.DefaultJackson2JavaTypeMapper;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -94,7 +95,12 @@ public class RabbitMQConfig {
 
     @Bean
     public Jackson2JsonMessageConverter jsonMessageConverter() {
-        return new Jackson2JsonMessageConverter();
+        Jackson2JsonMessageConverter converter = new Jackson2JsonMessageConverter();
+        // order-service's producer sets the __TypeId__ header to the fully-qualified
+        // OrderCreatedEvent class name; only that one common-lib package needs trusting here.
+        ((DefaultJackson2JavaTypeMapper) converter.getJavaTypeMapper())
+                .setTrustedPackages("com.edgareldy.springrabbitmqtutorial.common.event");
+        return converter;
     }
 
     @Bean
