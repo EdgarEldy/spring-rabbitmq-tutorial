@@ -399,17 +399,17 @@ scope `spring-boot-tutorial`'s own `feature/core-architecture` covers for its si
 
 ### Tasks
 
-- [ ] `Category`, `Product` (with `stockQuantity`), `Customer`, `Order` (with `status`, `priority`), `User` entities + repositories
-- [ ] DTOs, MapStruct mappers
-- [ ] `AuthController`/`AuthService`: register (BCrypt hash), login (issues JWT via `common-lib`'s `JwtService`)
-- [ ] `JwtAuthFilter` (`OncePerRequestFilter`): extracts and validates the bearer token, sets the security context; `SecurityConfig` permits `GET` and `/api/v1/auth/**`, requires authentication on every write
-- [ ] `CategoryService`/`ProductService`/`CustomerService`/`OrderService` (+ impl), REST controllers
-- [ ] `OrderServiceImpl.create`: checks `product.stockQuantity >= quantity` (`BusinessRuleException` otherwise, using the **cached** value only), computes `total`, persists the order with its `priority`
-- [ ] `RabbitMQConfig`: declares `order-events-exchange` (`TopicExchange`, no queue/binding, that topology belongs to the consumer), `order-notifications-exchange` (`FanoutExchange`) with its two bound queues (`order-email-notification-queue`, `order-sms-notification-queue`), and the `order-cancellation-wait-queue`/`order-cancellation-exchange`/`order-cancellation-queue` TTL+DLX topology
-- [ ] `OrderEventProducer`: after the order transaction commits (`TransactionSynchronizationManager`), publishes (1) `OrderCreatedEvent` to `order-events-exchange` with routing key `order.created` and an AMQP message priority derived from `Order.priority`, publisher confirms + mandatory returns enabled; (2) the same notification payload to `order-notifications-exchange`; (3) a copy to `order-cancellation-wait-queue` with a per-message TTL
-- [ ] `EmailNotificationConsumer`/`SmsNotificationConsumer` (`@RabbitListener`, one per fanout queue): log what each channel would send
-- [ ] `OrderCancellationConsumer` (`@RabbitListener` on `order-cancellation-queue`): reloads the order, flips `status` to `CANCELLED` only if it is still `PENDING`, no-ops otherwise
-- [ ] Unit, controller and messaging tests, including fanout delivery to both notification queues and a short-TTL test proving the cancellation path fires
+- [x] `Category`, `Product` (with `stockQuantity`), `Customer`, `Order` (with `status`, `priority`), `User` entities + repositories
+- [x] DTOs, MapStruct mappers
+- [x] `AuthController`/`AuthService`: register (BCrypt hash), login (issues JWT via `common-lib`'s `JwtService`)
+- [x] `JwtAuthFilter` (`OncePerRequestFilter`): extracts and validates the bearer token, sets the security context; `SecurityConfig` permits `GET` and `/api/v1/auth/**`, requires authentication on every write
+- [x] `CategoryService`/`ProductService`/`CustomerService`/`OrderService` (+ impl), REST controllers
+- [x] `OrderServiceImpl.create`: checks `product.stockQuantity >= quantity` (`BusinessRuleException` otherwise, using the **cached** value only), computes `total`, persists the order with its `priority`
+- [x] `RabbitMQConfig`: declares `order-events-exchange` (`TopicExchange`, no queue/binding, that topology belongs to the consumer), `order-notifications-exchange` (`FanoutExchange`) with its two bound queues (`order-email-notification-queue`, `order-sms-notification-queue`), and the `order-cancellation-wait-queue`/`order-cancellation-exchange`/`order-cancellation-queue` TTL+DLX topology
+- [x] `OrderEventProducer`: after the order transaction commits (`TransactionSynchronizationManager`), publishes (1) `OrderCreatedEvent` to `order-events-exchange` with routing key `order.created` and an AMQP message priority derived from `Order.priority`, publisher confirms + mandatory returns enabled; (2) the same notification payload to `order-notifications-exchange`; (3) a copy to `order-cancellation-wait-queue` with a per-message TTL
+- [x] `EmailNotificationConsumer`/`SmsNotificationConsumer` (`@RabbitListener`, one per fanout queue): log what each channel would send
+- [x] `OrderCancellationConsumer` (`@RabbitListener` on `order-cancellation-queue`): reloads the order, flips `status` to `CANCELLED` only if it is still `PENDING`, no-ops otherwise
+- [x] Unit, controller and messaging tests, including fanout delivery to both notification queues and a short-TTL test proving the cancellation path fires
 
 ### Configuration notes
 
