@@ -1,5 +1,8 @@
 package com.edgareldy.springrabbitmqtutorial.inventoryservice.config;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
@@ -9,7 +12,7 @@ import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder;
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
-import org.springframework.amqp.rabbit.retry.RejectAndDontRequeueRecoverer;
+import org.springframework.amqp.rabbit.retry.MessageRecoverer;
 import org.springframework.amqp.support.converter.DefaultJackson2JavaTypeMapper;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.context.annotation.Bean;
@@ -26,9 +29,21 @@ import org.springframework.retry.interceptor.RetryOperationsInterceptor;
  * Queues and bindings live here, the consumer, rather than on the producer:
  * order-service only ever needs to know the exchange's name. The listener
  * container factory uses manual acknowledgement with a low prefetch and a
- * bounded retry with backoff, ending in {@link RejectAndDontRequeueRecoverer}
- * so a message that keeps failing is nacked without requeue, which RabbitMQ
- * then routes to the DLX instead of retrying forever.
+ * bounded retry with backoff, ending in a {@link MessageRecoverer} that
+ * rejects the message without requeue, which RabbitMQ then routes to the
+ * DLX instead of retrying forever.
+ * <p>
+ * The recoverer is a custom lambda rather than the stock
+ * {@code RejectAndDontRequeueRecoverer}: that class throws
+ * {@code AmqpRejectAndDontRequeueException} with its {@code rejectManual}
+ * flag left {@code false}, and with {@code AcknowledgeMode.MANUAL} the
+ * container only performs the native {@code basicReject} automatically when
+ * that flag is {@code true} (see {@code ContainerUtils.isRejectManual}); left
+ * {@code false}, the message would stay neither acked nor rejected and
+ * eventually just get silently requeued once the channel closes, never
+ * reaching the DLQ at all. Throwing with {@code rejectManual=true} here is
+ * what actually makes the retries-exhausted-then-dead-letter path work under
+ * manual acknowledgement.
  * <p>
  * {@code stock-decrement-queue} is deliberately a classic queue, not a
  * quorum queue, even though quorum queues are RabbitMQ's modern
@@ -49,6 +64,8 @@ import org.springframework.retry.interceptor.RetryOperationsInterceptor;
  */
 @Configuration
 public class RabbitMQConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(RabbitMQConfig.class);
 
     public static final String ORDER_EVENTS_EXCHANGE = "order-events-exchange";
     public static final String ORDER_CREATED_ROUTING_KEY = "order.created";
@@ -124,8 +141,15 @@ public class RabbitMQConfig {
         return RetryInterceptorBuilder.stateless()
                 .maxAttempts(RETRY_MAX_ATTEMPTS)
                 .backOffPolicy(backOffPolicy)
-                .recoverer(new RejectAndDontRequeueRecoverer())
+                .recoverer(manualAckRejectAndDontRequeueRecoverer())
                 .build();
+    }
+
+    private MessageRecoverer manualAckRejectAndDontRequeueRecoverer() {
+        return (message, cause) -> {
+            log.warn("Retries exhausted for message {}: {}", message, cause.getMessage());
+            throw new AmqpRejectAndDontRequeueException("Retries exhausted", true, cause);
+        };
     }
 
     @Bean
