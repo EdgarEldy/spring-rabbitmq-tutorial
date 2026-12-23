@@ -2,7 +2,8 @@ package com.edgareldy.springrabbitmqtutorial.orderservice.service;
 
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.category.CategoryRequest;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.category.CategoryResponse;
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 /**
  * Business operations for {@code Category}.
@@ -14,7 +15,7 @@ import java.util.List;
  */
 public interface CategoryService {
 
-    List<CategoryResponse> findAll();
+    Page<CategoryResponse> findAll(Pageable pageable);
 
     CategoryResponse findById(Long id);
 

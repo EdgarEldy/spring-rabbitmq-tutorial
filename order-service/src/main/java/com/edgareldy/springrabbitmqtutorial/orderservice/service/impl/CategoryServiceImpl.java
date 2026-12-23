@@ -7,8 +7,9 @@ import com.edgareldy.springrabbitmqtutorial.orderservice.entity.Category;
 import com.edgareldy.springrabbitmqtutorial.orderservice.mapper.CategoryMapper;
 import com.edgareldy.springrabbitmqtutorial.orderservice.repository.CategoryRepository;
 import com.edgareldy.springrabbitmqtutorial.orderservice.service.CategoryService;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,10 +31,8 @@ public class CategoryServiceImpl implements CategoryService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<CategoryResponse> findAll() {
-        return categoryRepository.findAll().stream()
-                .map(categoryMapper::toResponse)
-                .toList();
+    public Page<CategoryResponse> findAll(Pageable pageable) {
+        return categoryRepository.findAll(pageable).map(categoryMapper::toResponse);
     }
 
     @Override
