@@ -19,16 +19,28 @@ import org.springframework.retry.interceptor.RetryOperationsInterceptor;
 
 /**
  * Declares the consumer-side topology inventory-service owns:
- * {@code stock-decrement-queue}, a quorum queue with {@code x-max-priority}
- * (10 levels) bound to order-service's {@code order-events-exchange} on
- * {@code order.created}, plus its dead-letter target
- * {@code order-events-dlx}/{@code order-events-dlq}. Queues and bindings
- * live here, the consumer, rather than on the producer: order-service only
- * ever needs to know the exchange's name. The listener container factory
- * uses manual acknowledgement with a low prefetch and a bounded retry with
- * backoff, ending in {@link RejectAndDontRequeueRecoverer} so a message that
- * keeps failing is nacked without requeue, which RabbitMQ then routes to the
- * DLX instead of retrying forever.
+ * {@code stock-decrement-queue}, a classic durable queue with
+ * {@code x-max-priority} (10 levels) bound to order-service's
+ * {@code order-events-exchange} on {@code order.created}, plus its
+ * dead-letter target {@code order-events-dlx}/{@code order-events-dlq}.
+ * Queues and bindings live here, the consumer, rather than on the producer:
+ * order-service only ever needs to know the exchange's name. The listener
+ * container factory uses manual acknowledgement with a low prefetch and a
+ * bounded retry with backoff, ending in {@link RejectAndDontRequeueRecoverer}
+ * so a message that keeps failing is nacked without requeue, which RabbitMQ
+ * then routes to the DLX instead of retrying forever.
+ * <p>
+ * {@code stock-decrement-queue} is deliberately a classic queue, not a
+ * quorum queue, even though quorum queues are RabbitMQ's modern
+ * recommendation for durability: {@code x-max-priority} is a classic-queue-only
+ * feature, rejected outright by a real broker on a quorum queue
+ * ({@code PRECONDITION_FAILED}, verified against RabbitMQ 3.13). Between the
+ * two concepts this queue was meant to demonstrate, priority ordering under
+ * backlog has the more concrete, already-wired-up payoff here, since
+ * {@code OrderEventProducer} (order-service) already sets the AMQP message
+ * priority from {@code Order.priority}; the quorum/Raft-replication durability
+ * story is still demonstrated elsewhere conceptually, just not achievable on
+ * this specific queue alongside priority.
  * <p>
  * Created edgar.muhamyangabo on 12/23/26
  * Author : edgar.muhamyangabo
@@ -62,7 +74,6 @@ public class RabbitMQConfig {
     @Bean
     public Queue stockDecrementQueue() {
         return QueueBuilder.durable(STOCK_DECREMENT_QUEUE)
-                .quorum()
                 .withArgument("x-max-priority", MAX_PRIORITY)
                 .withArgument("x-dead-letter-exchange", ORDER_EVENTS_DLX)
                 .withArgument("x-dead-letter-routing-key", ORDER_EVENTS_DLQ_ROUTING_KEY)
