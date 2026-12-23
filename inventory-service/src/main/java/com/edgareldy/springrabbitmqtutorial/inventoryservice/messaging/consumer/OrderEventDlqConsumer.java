@@ -24,7 +24,10 @@ import org.springframework.stereotype.Component;
  * succeed on retry, so resurrecting it here would only repeat the failure.
  * Acknowledges manually like every other listener in this service, since it
  * shares the same manual-ack container factory; failing to ack here would
- * leave the message redelivered forever instead of just logged once.
+ * leave the message redelivered forever instead of just logged once. The
+ * listener is given an explicit {@code id} so a test can pause its
+ * container through {@code RabbitListenerEndpointRegistry} and inspect a
+ * dead-lettered message directly before this listener's own ack removes it.
  * <p>
  * Created edgar.muhamyangabo on 12/23/26
  * Author : edgar.muhamyangabo
@@ -34,9 +37,11 @@ import org.springframework.stereotype.Component;
 @Component
 public class OrderEventDlqConsumer {
 
+    public static final String LISTENER_ID = "orderEventsDlqListener";
+
     private static final Logger log = LoggerFactory.getLogger(OrderEventDlqConsumer.class);
 
-    @RabbitListener(queues = RabbitMQConfig.ORDER_EVENTS_DLQ)
+    @RabbitListener(id = LISTENER_ID, queues = RabbitMQConfig.ORDER_EVENTS_DLQ)
     public void onOrderEventDeadLettered(
             OrderCreatedEvent event,
             @Headers Map<String, Object> headers,

@@ -22,7 +22,10 @@ import org.springframework.stereotype.Component;
  * it without requeue, at which point RabbitMQ dead-letters it rather than
  * redelivering it here again. This method is never itself responsible for
  * acking on failure: letting the exception propagate is what lets the retry
- * advice and {@code RejectAndDontRequeueRecoverer} do their job.
+ * advice and {@code RejectAndDontRequeueRecoverer} do their job. The listener
+ * is given an explicit {@code id} so a test can pause its container through
+ * {@code RabbitListenerEndpointRegistry} to build up a priority backlog
+ * without the listener draining it first.
  * <p>
  * Created edgar.muhamyangabo on 12/23/26
  * Author : edgar.muhamyangabo
@@ -35,9 +38,11 @@ public class OrderEventConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(OrderEventConsumer.class);
 
+    public static final String LISTENER_ID = "stockDecrementListener";
+
     private final StockService stockService;
 
-    @RabbitListener(queues = RabbitMQConfig.STOCK_DECREMENT_QUEUE)
+    @RabbitListener(id = LISTENER_ID, queues = RabbitMQConfig.STOCK_DECREMENT_QUEUE)
     public void onOrderCreated(
             OrderCreatedEvent event,
             Channel channel,
