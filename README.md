@@ -291,7 +291,7 @@ spring-rabbitmq-tutorial/
 │       │   │   ├── config/
 │       │   │   │   ├── OpenApiConfig.java
 │       │   │   │   ├── SecurityConfig.java    (validates the JWT, no login endpoint)
-│       │   │   │   ├── RabbitMQConfig.java    (stock-decrement-queue: quorum + x-max-priority,
+│       │   │   │   ├── RabbitMQConfig.java    (stock-decrement-queue: classic queue + x-max-priority,
 │       │   │   │                                binding, DLX topology, listener container factory;
 │       │   │   │                                feature/rpc-bonus adds the RPC request queue here)
 │       │   │   ├── entity/Stock.java
