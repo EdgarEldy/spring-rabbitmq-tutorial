@@ -9,8 +9,9 @@ import com.edgareldy.springrabbitmqtutorial.orderservice.mapper.ProductMapper;
 import com.edgareldy.springrabbitmqtutorial.orderservice.repository.CategoryRepository;
 import com.edgareldy.springrabbitmqtutorial.orderservice.repository.ProductRepository;
 import com.edgareldy.springrabbitmqtutorial.orderservice.service.ProductService;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,10 +36,8 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<ProductResponse> findAll() {
-        return productRepository.findAll().stream()
-                .map(productMapper::toResponse)
-                .toList();
+    public Page<ProductResponse> findAll(Pageable pageable) {
+        return productRepository.findAll(pageable).map(productMapper::toResponse);
     }
 
     @Override

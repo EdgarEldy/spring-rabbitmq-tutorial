@@ -2,7 +2,8 @@ package com.edgareldy.springrabbitmqtutorial.orderservice.service;
 
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.product.ProductRequest;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.product.ProductResponse;
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 /**
  * Business operations for {@code Product}.
@@ -14,7 +15,7 @@ import java.util.List;
  */
 public interface ProductService {
 
-    List<ProductResponse> findAll();
+    Page<ProductResponse> findAll(Pageable pageable);
 
     ProductResponse findById(Long id);
 
