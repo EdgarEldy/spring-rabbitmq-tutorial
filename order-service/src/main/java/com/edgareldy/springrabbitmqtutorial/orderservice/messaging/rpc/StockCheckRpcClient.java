@@ -41,7 +41,13 @@ public class StockCheckRpcClient {
     /**
      * Declared by inventory-service, the consumer, exactly like {@code stock-decrement-queue}:
      * this client only needs the queue's name as a routing key on the default exchange, never
-     * inventory-service's own config class.
+     * inventory-service's own config class. Unlike the topic-exchange based flows elsewhere in
+     * this tutorial, where the producer never needs to know a consumer-declared queue's name at
+     * all, direct reply-to RPC has no exchange indirection: the two literal
+     * {@code "stock-check-rpc-queue"} constants (this one and inventory-service's
+     * {@code RabbitMQConfig.STOCK_CHECK_RPC_QUEUE}) are an implicit contract between the two
+     * services that only a real cross-service integration test could catch if they ever drifted
+     * apart, which {@code feature/integration} does not cover for this optional bonus.
      */
     public static final String STOCK_CHECK_RPC_QUEUE = "stock-check-rpc-queue";
 
