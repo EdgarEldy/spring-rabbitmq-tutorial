@@ -21,21 +21,69 @@ public final class IntegrationRequests {
     private IntegrationRequests() {
     }
 
+    /**
+     * Mirrors order-service's registration request body.
+     * <p>
+     * Created edgar.muhamyangabo on 12/24/26
+     * Author : edgar.muhamyangabo
+     * Date : 12/24/26
+     * Project : spring-rabbitmq-tutorial
+     */
     public record RegisterRequest(String username, String email, String password) {
     }
 
+    /**
+     * Mirrors order-service's login request body.
+     * <p>
+     * Created edgar.muhamyangabo on 12/24/26
+     * Author : edgar.muhamyangabo
+     * Date : 12/24/26
+     * Project : spring-rabbitmq-tutorial
+     */
     public record LoginRequest(String username, String password) {
     }
 
+    /**
+     * Mirrors order-service's category creation request body.
+     * <p>
+     * Created edgar.muhamyangabo on 12/24/26
+     * Author : edgar.muhamyangabo
+     * Date : 12/24/26
+     * Project : spring-rabbitmq-tutorial
+     */
     public record CategoryRequest(String categoryName) {
     }
 
+    /**
+     * Mirrors order-service's product creation request body.
+     * <p>
+     * Created edgar.muhamyangabo on 12/24/26
+     * Author : edgar.muhamyangabo
+     * Date : 12/24/26
+     * Project : spring-rabbitmq-tutorial
+     */
     public record ProductRequest(Long categoryId, String productName, BigDecimal unitPrice, Integer stockQuantity) {
     }
 
+    /**
+     * Mirrors order-service's customer creation request body.
+     * <p>
+     * Created edgar.muhamyangabo on 12/24/26
+     * Author : edgar.muhamyangabo
+     * Date : 12/24/26
+     * Project : spring-rabbitmq-tutorial
+     */
     public record CustomerRequest(String firstName, String lastName, String telephone, String email, String address) {
     }
 
+    /**
+     * Mirrors order-service's order creation request body.
+     * <p>
+     * Created edgar.muhamyangabo on 12/24/26
+     * Author : edgar.muhamyangabo
+     * Date : 12/24/26
+     * Project : spring-rabbitmq-tutorial
+     */
     public record OrderRequest(Long customerId, Long productId, Integer quantity, String priority) {
     }
 }
