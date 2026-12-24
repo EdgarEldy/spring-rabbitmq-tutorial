@@ -115,7 +115,9 @@ class OrderControllerTest {
                         .with(anonymous())
                         .contentType("application/json")
                         .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data.title").value("Unauthorized"));
     }
 
     @Test
