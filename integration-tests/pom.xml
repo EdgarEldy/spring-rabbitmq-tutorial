@@ -15,7 +15,7 @@
     <packaging>jar</packaging>
 
     <name>integration-tests</name>
-    <description>Black box end to end tests driving order-service and inventory-service over HTTP and AMQP against docker-compose.it.yml</description>
+    <description>Black box end to end tests driving order-service and inventory-service over HTTP, and RabbitMQ over its management HTTP API, against docker-compose.it.yml</description>
 
     <dependencies>
         <dependency>
@@ -28,15 +28,14 @@
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.datatype</groupId>
+            <artifactId>jackson-datatype-jsr310</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-amqp</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

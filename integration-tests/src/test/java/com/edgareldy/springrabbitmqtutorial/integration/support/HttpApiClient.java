@@ -1,7 +1,9 @@
 package com.edgareldy.springrabbitmqtutorial.integration.support;
 
+import com.edgareldy.springrabbitmqtutorial.common.dto.ApiResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -14,9 +16,12 @@ import java.time.Duration;
 /**
  * Minimal JSON-over-HTTP client used to drive order-service and inventory-service as true
  * black boxes, exactly the way a real caller would: plain {@code java.net.http.HttpClient}
- * plus Jackson, no RestAssured or WebClient dependency added just for this one module. One
- * instance is created per service base URL (the two ports Testcontainers exposes for
- * {@code docker-compose.it.yml}).
+ * plus Jackson, no RestAssured or WebClient dependency added just for this one module. Every
+ * response body is parsed against {@code common-lib}'s {@link ApiResponse}, the one envelope
+ * both services' controllers always return, with the payload itself left as a generic
+ * {@link JsonNode} since each endpoint's {@code data} shape is that service's own DTO, which
+ * this module never depends on. One instance is created per service base URL (the two ports
+ * Testcontainers exposes for {@code docker-compose.it.yml}).
  * <p>
  * Created edgar.muhamyangabo on 12/24/26
  * Author : edgar.muhamyangabo
@@ -36,7 +41,10 @@ public class HttpApiClient {
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(REQUEST_TIMEOUT)
                 .build();
-        this.objectMapper = new ObjectMapper();
+        // ApiResponse<T>.timestamp() is a java.time.Instant: a plain ObjectMapper has no
+        // built-in handler for it, since this module never pulls in spring-boot-starter-web
+        // (which would register this module automatically).
+        this.objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
     }
 
     public HttpJsonResponse post(String path, Object requestBody, String bearerToken) {
@@ -62,9 +70,9 @@ public class HttpApiClient {
     private HttpJsonResponse send(HttpRequest.Builder builder) {
         try {
             HttpResponse<String> response = httpClient.send(builder.build(), BodyHandlers.ofString());
-            JsonNode body = response.body() == null || response.body().isBlank()
-                    ? objectMapper.nullNode()
-                    : objectMapper.readTree(response.body());
+            ApiResponse<JsonNode> body = response.body() == null || response.body().isBlank()
+                    ? ApiResponse.error("Empty response body")
+                    : readApiResponse(response.body());
             return new HttpJsonResponse(response.statusCode(), body);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
@@ -72,6 +80,11 @@ public class HttpApiClient {
             }
             throw new IllegalStateException("HTTP call to " + builder.build().uri() + " failed", e);
         }
+    }
+
+    private ApiResponse<JsonNode> readApiResponse(String json) throws IOException {
+        return objectMapper.readValue(
+                json, objectMapper.getTypeFactory().constructParametricType(ApiResponse.class, JsonNode.class));
     }
 
     private String writeJson(Object value) {
