@@ -311,9 +311,15 @@ spring-rabbitmq-tutorial/
 │           ├── service/
 │           └── messaging/ (consumer tests, manual ack, priority ordering, DLQ,
 │                            Testcontainers RabbitMQ)
-├── docker-compose.yml   (order-service + inventory-service + PostgreSQL + RabbitMQ)
+├── integration-tests/
+│   ├── pom.xml   (no main sources, test-only module)
+│   └── src/test/java/com/edgareldy/springrabbitmqtutorial/integration/
+│       ├── OrderInventoryIntegrationTest.java   (the 5 feature/integration scenarios)
+│       └── support/ (HttpApiClient, RabbitManagementClient, IntegrationRequests)
+├── docker-compose.yml      (order-service + inventory-service + PostgreSQL + RabbitMQ)
+├── docker-compose.it.yml   (dedicated, self-contained stack for OrderInventoryIntegrationTest)
 ├── .github/workflows/ci.yml
-├── pom.xml   (reactor aggregator: common-lib, order-service, inventory-service)
+├── pom.xml   (reactor aggregator: common-lib, order-service, inventory-service, integration-tests)
 └── README.md
 ```
 
@@ -329,7 +335,7 @@ Same principle as the rest of the series: every HTTP response, on both services,
 | Service | JUnit 5 + Mockito | Business rules, with repository/producer dependencies mocked | each service's `service/` test package |
 | Controller | `@WebMvcTest` | HTTP status codes, payload shape, JWT-protected vs public routes | each service's `controller/` test package |
 | Messaging | Testcontainers RabbitMQ | `order-service`: publish + confirms/returns, fanout delivery to both notification queues, TTL+DLX cancellation. `inventory-service`: consumption, manual ack, priority ordering under backlog, DLQ routing | each service's `messaging/` test package |
-| Integration | `@SpringBootTest`, both services' contexts, one shared Testcontainers RabbitMQ + two Testcontainers Postgres | The full flow: register → login → create order → event consumed → stock decremented | `feature/integration` |
+| Integration | Testcontainers `ComposeContainer` driving `docker-compose.it.yml` (both services' real Docker images, their own throwaway postgres and rabbitmq), over HTTP and RabbitMQ's management HTTP API | The full flow: register → login → create order → event consumed → stock decremented, plus the DLQ, fanout, TTL+DLX cancellation and priority scenarios | `integration-tests` module, `feature/integration` |
 
 ### Test naming convention
 
@@ -451,15 +457,37 @@ scope `spring-boot-tutorial`'s own `feature/core-architecture` covers for its si
 
 ### Tasks
 
-- [ ] A `@SpringBootTest`-based integration spec that boots both services' contexts (or drives both over HTTP against `docker-compose.yml`, documented as the preferred approach for a true black-box test) against one shared Testcontainers RabbitMQ and two Testcontainers Postgres instances
-- [ ] End-to-end scenario: register → login → create an order for a known product → poll `inventory-service`'s stock endpoint (same JWT) until the decrement is observed → assert the new `stock_quantity`
-- [ ] A second scenario exercising the dead-letter path: force `StockServiceImpl` to throw, assert the message lands in `order-events-dlq` and the stock is left untouched
-- [ ] A third scenario exercising fanout: create an order, assert both `order-email-notification-queue` and `order-sms-notification-queue` each receive their own copy of the notification
-- [ ] A fourth scenario exercising the TTL+DLX cancellation path: create an order against a queue configured with a short test TTL, wait past it, assert the order's `status` becomes `CANCELLED`
-- [ ] A fifth scenario exercising priority: queue several `STANDARD` orders while `inventory-service`'s listener is paused, then one `EXPRESS` order, resume the listener, and assert the `EXPRESS` order's stock is decremented first
+- [x] A black box integration spec, `OrderInventoryIntegrationTest` in the new `integration-tests`
+      module, that drives both services over HTTP (plus RabbitMQ's own management HTTP API for
+      the assertions no HTTP endpoint can answer) against `docker-compose.it.yml`, a dedicated,
+      self-contained compose file started by Testcontainers' `ComposeContainer` for the test's
+      lifetime: the preferred true black-box approach, over booting both
+      `@SpringBootApplication`s in one JVM. `docker-compose.it.yml` brings its own throwaway
+      postgres and rabbitmq rather than one shared Testcontainers RabbitMQ/Postgres pair, since
+      the root `docker-compose.yml` reuses an already-running shared postgres container a test
+      (or CI) cannot assume exists
+- [x] End-to-end scenario: register → login → create an order for a known product → poll
+      `inventory-service`'s stock endpoint (same JWT) until the decrement is observed → assert
+      the new `stock_quantity`
+- [x] A second scenario exercising the dead-letter path: an order whose quantity order-service's
+      own cached `Product.stockQuantity` accepts but inventory-service's lower authoritative
+      stock cannot (the README's accepted staleness/drift trade-off), asserting the message
+      lands in `order-events-dlq` and the stock is left untouched
+- [x] A third scenario exercising fanout: create an order, assert both
+      `order-email-notification-queue` and `order-sms-notification-queue` each receive their own
+      copy of the notification
+- [x] A fourth scenario exercising the TTL+DLX cancellation path: create an order against a short
+      8 second test-only `app.order-cancellation-ttl-ms` (versus the 15 minute production
+      default), wait past it, assert the order's `status` becomes `CANCELLED`
+- [x] A fifth scenario exercising priority: queue several `STANDARD` orders while
+      `inventory-service`'s listener connection is forcibly closed through RabbitMQ's management
+      API (this test's black-box stand-in for pausing a `@RabbitListener` container from outside
+      its own process), then one `EXPRESS` order, and assert the `EXPRESS` order's stock is
+      decremented first
 
-`docker-compose.yml` and `.env.example` already exist from `feature/core-architecture`; this
-branch only adds end-to-end scenarios that run against that infrastructure, it does not build it.
+`docker-compose.yml` and `.env.example` already exist from `feature/core-architecture` and are
+untouched by this branch; `docker-compose.it.yml` is new, built specifically for
+`OrderInventoryIntegrationTest`, reusing both services' existing Dockerfiles.
 
 ## Bonus: RPC over AMQP (optional)
 
