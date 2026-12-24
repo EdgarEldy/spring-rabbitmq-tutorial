@@ -64,8 +64,8 @@ This tutorial deliberately stretches the order/inventory scenario to touch every
 - **Consumer acknowledgements and prefetch**: `inventory-service` uses **manual acknowledgement** (`AcknowledgeMode.MANUAL`), the message stays unacked, and therefore redeliverable, until the stock decrement succeeds, with an explicit, low `prefetch-count`.
 - **Delivery semantics**: **at-least-once** delivery. `StockService.decrementStock` must tolerate being called more than once for the same event; this tutorial calls out the idempotency gap rather than fully solving it (see [feature/inventory-service](#featureinventory-service)).
 - **Error handling: retry and dead-letter exchange (DLX)**: a message that keeps failing is retried a bounded number of times with backoff, then nacked without requeue, which RabbitMQ routes to `order-events-dlx` → `order-events-dlq`, a separate queue in the same `inventory-service`, so a chain of bad messages never blocks the main queue.
-- **Quorum queue**: `stock-decrement-queue` is declared as a **quorum queue** (Raft-replicated), RabbitMQ's modern recommendation for any queue whose messages must survive a node failure.
-- **Priority queue**: `stock-decrement-queue` also declares the `x-max-priority` argument (10 levels). `Order.priority` (`STANDARD` or `EXPRESS`) is mapped to the AMQP message's `priority` property when `OrderEventProducer` publishes: an `EXPRESS` order's event is set to a high priority so RabbitMQ prefers delivering it before queued `STANDARD` events once the queue has a backlog. A priority queue only changes delivery *order* under backlog; it does not bypass prefetch or acknowledgement.
+- **Quorum queue**: RabbitMQ's modern recommendation for any queue whose messages must survive a node failure is the quorum queue (Raft-replicated). `stock-decrement-queue` does not use one, for a concrete reason named below; this tutorial still names the feature here rather than skipping it, since no other queue in this tutorial is a realistic candidate either (every other queue is either non-critical, like the notification queues, or structurally incompatible with quorum mode, like the TTL wait queue).
+- **Priority queue**: `stock-decrement-queue` declares the `x-max-priority` argument (10 levels), which requires it to be a **classic queue**, not a quorum queue: RabbitMQ rejects `x-max-priority` on a quorum queue outright at declare time (`PRECONDITION_FAILED`), since quorum queues have no message-priority feature at all. `Order.priority` (`STANDARD` or `EXPRESS`) is mapped to the AMQP message's `priority` property when `OrderEventProducer` publishes: an `EXPRESS` order's event is set to a high priority so RabbitMQ prefers delivering it before queued `STANDARD` events once the queue has a backlog. A priority queue only changes delivery *order* under backlog; it does not bypass prefetch or acknowledgement.
 - **Message TTL + DLX used for scheduling, not just for errors**: the same dead-letter mechanism from error handling has a second, unrelated use: delaying work. Alongside the stock decrement, `order-service` publishes a copy of the order to `order-cancellation-wait-queue`, a queue with **no consumer** and a per-message **TTL** (e.g. 15 minutes) and its own `x-dead-letter-exchange`. Nothing ever reads that queue directly; messages simply sit there until their TTL expires, at which point RabbitMQ dead-letters them into `order-cancellation-queue`, consumed by `OrderCancellationConsumer`, which auto-cancels the order if it is still `PENDING`. This is the classic "TTL + DLX as a poor-man's delayed message / scheduler" pattern, worth naming explicitly as a second reason DLX topology shows up in a RabbitMQ codebase, distinct from the retry/error-handling DLX above.
 - **Request/reply over AMQP (RPC)**: covered separately, and deliberately kept out of the main event-driven flow; see [Bonus: RPC over AMQP (optional)](#bonus-rpc-over-amqp-optional) for why and how.
 
@@ -120,7 +120,7 @@ A small, hand-rolled JWT setup, not a dedicated `auth-service` nor Spring Cloud 
                                                      │     priority set from Order.priority
                                                      │          │
                                                      │          ▼
-                                                     │     stock-decrement-queue (quorum,
+                                                     │     stock-decrement-queue (classic,
                                                      │     priority-aware) ──▶ inventory-service
                                                      │
                                                      ├─▶ order-notifications-exchange (fanout)
@@ -291,7 +291,7 @@ spring-rabbitmq-tutorial/
 │       │   │   ├── config/
 │       │   │   │   ├── OpenApiConfig.java
 │       │   │   │   ├── SecurityConfig.java    (validates the JWT, no login endpoint)
-│       │   │   │   ├── RabbitMQConfig.java    (stock-decrement-queue: quorum + x-max-priority,
+│       │   │   │   ├── RabbitMQConfig.java    (stock-decrement-queue: classic queue + x-max-priority,
 │       │   │   │                                binding, DLX topology, listener container factory;
 │       │   │   │                                feature/rpc-bonus adds the RPC request queue here)
 │       │   │   ├── entity/Stock.java
@@ -428,22 +428,23 @@ scope `spring-boot-tutorial`'s own `feature/core-architecture` covers for its si
 
 ### Tasks
 
-- [ ] `Stock` entity + repository, migration `V1__init_schema.sql` (seeded to match `order-service`'s initial product data, see note below)
-- [ ] `RabbitMQConfig`: `stock-decrement-queue` declared as a **quorum queue** with `x-max-priority` (10), `x-dead-letter-exchange`/`x-dead-letter-routing-key` arguments, bound to `order-events-exchange` on `order.created`, plus the dead-letter topology (`order-events-dlx`, `order-events-dlq`)
-- [ ] `SimpleRabbitListenerContainerFactory`: `AcknowledgeMode.MANUAL`, a small explicit `prefetch-count`, retry advice (bounded attempts, backoff) ending in `RejectAndDontRequeueRecoverer`
-- [ ] `OrderEventConsumer` (`@RabbitListener` on `stock-decrement-queue`): calls `StockService.decrementStock(productId, quantity)`, acks manually on success
-- [ ] `StockService`/`StockServiceImpl`: decrements `stock_quantity`, throws a business exception if it would go negative (caught, logged, message dead-lettered: a negative decrement is not retried, since retrying would never succeed)
-- [ ] `OrderEventDlqConsumer`: consumes `order-events-dlq`, logs the final failure including the `x-death` header
-- [ ] `JwtAuthFilter`/`SecurityConfig`: validates the bearer JWT using the same `common-lib` `JwtService` and the same `JWT_SECRET` value as `order-service`. **No login endpoint, no `users` table, no dependency on `order-service` being reachable** to validate a token
-- [ ] `StockController`/`StockService.findByProductId`: the one read endpoint
-- [ ] Unit, controller, and messaging tests (manual ack happy path, DLQ routing on a simulated exception, `EXPRESS` events overtaking queued `STANDARD` ones under backlog)
+- [x] `Stock` entity + repository, migration `V1__init_schema.sql` (seeded with plausible product ids, see note below: `order-service`'s own seed data does not exist yet)
+- [x] `RabbitMQConfig`: `stock-decrement-queue` declared as a **classic durable queue** (not quorum: see configuration note below) with `x-max-priority` (10), `x-dead-letter-exchange`/`x-dead-letter-routing-key` arguments, bound to `order-events-exchange` on `order.created`, plus the dead-letter topology (`order-events-dlx`, `order-events-dlq`)
+- [x] `SimpleRabbitListenerContainerFactory`: `AcknowledgeMode.MANUAL`, a small explicit `prefetch-count`, retry advice (bounded attempts, backoff) ending in `RejectAndDontRequeueRecoverer`
+- [x] `OrderEventConsumer` (`@RabbitListener` on `stock-decrement-queue`): calls `StockService.decrementStock(productId, quantity)`, acks manually on success
+- [x] `StockService`/`StockServiceImpl`: decrements `stock_quantity`, throws a business exception if it would go negative (uncaught here, so the message is left unacked and dead-lettered by the listener's retry advice: a negative decrement is not retried, since retrying would never succeed)
+- [x] `OrderEventDlqConsumer`: consumes `order-events-dlq`, logs the final failure including the `x-death` header
+- [x] `JwtAuthFilter`/`SecurityConfig`: validates the bearer JWT using the same `common-lib` `JwtService` and the same `JWT_SECRET` value as `order-service`. **No login endpoint, no `users` table, no dependency on `order-service` being reachable** to validate a token
+- [x] `StockController`/`StockService.findByProductId`: the one read endpoint
+- [x] Unit, controller, and messaging tests (manual ack happy path, DLQ routing on a simulated exception, `EXPRESS` events overtaking queued `STANDARD` ones under backlog)
 
 ### Configuration notes
 
+- **`stock-decrement-queue` is a classic queue, not a quorum queue.** RabbitMQ rejects the `x-max-priority` argument on a quorum queue at declare time (`PRECONDITION_FAILED`), verified against a real RabbitMQ 3.13 broker: quorum queues have no message-priority feature at all, so the two cannot coexist on one queue. Between the two concepts this queue was meant to demonstrate, priority ordering under backlog was kept, since `OrderEventProducer` (`feature/order-service`) already sets the AMQP message priority from `Order.priority`; the quorum/Raft-replication durability guarantee is not demonstrated on this queue as a result; see also the [RabbitMQ fundamentals](#rabbitmq-fundamentals) section.
 - **This is the only place `stock_quantity` is ever decremented.** `order-service`'s cached copy is read-only input to a business check; the authoritative write lives here, exactly once, in `StockServiceImpl`.
 - **At-least-once delivery means `decrementStock` can run more than once for the same order.** This tutorial does not implement idempotency (e.g. a processed-order-ids table on this side); called out as a known, deliberate limitation, consistent with the rest of the series.
 - **No login here on purpose.** The JWT validation filter is intentionally the *only* security artifact in this service; proving the token survives the service boundary is the whole point of the [Authentication](#authentication) section, and adding a second login endpoint here would undercut that.
-- **`stock.product_id` is seeded, not synchronized.** Since there is no synchronous call between the two services, `inventory-service`'s `V1__init_schema.sql` seeds `stock` rows with the same product ids `order-service`'s own seed data uses. A product created later in `order-service` has no corresponding `stock` row until one is added here manually: a real limitation of a two-service, event-only design, named rather than hidden.
+- **`stock.product_id` is seeded with plausible values, not synchronized.** `order-service`'s own `V1__init_schema.sql` seeds no product rows, so `inventory-service`'s `V1__init_schema.sql` seeds `stock` with plausible ids (1, 2, 3) instead, documented in the migration's own SQL comment. A product created later in `order-service` has no corresponding `stock` row until one is added here by hand: a real limitation of a two-service, event-only design, named rather than hidden.
 - **`x-max-priority` only has an effect while the queue has a backlog.** With no messages waiting, RabbitMQ delivers in publish order regardless of priority; the priority argument only changes which message is offered next once more than one is sitting in the queue.
 
 ## feature/integration

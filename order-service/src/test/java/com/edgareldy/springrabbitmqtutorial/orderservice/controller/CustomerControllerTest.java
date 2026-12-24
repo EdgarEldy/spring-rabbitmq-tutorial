@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.edgareldy.springrabbitmqtutorial.common.exception.ResourceNotFoundException;
 import com.edgareldy.springrabbitmqtutorial.common.security.JwtService;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAccessDeniedHandler;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAuthenticationEntryPoint;
 import com.edgareldy.springrabbitmqtutorial.orderservice.config.SecurityConfig;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.customer.CustomerRequest;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.customer.CustomerResponse;
@@ -47,7 +49,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @ExtendWith(SpringExtension.class)
 @WebMvcTest(CustomerController.class)
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class})
 class CustomerControllerTest {
 
     private static final String VALID_TOKEN = "valid-token";
@@ -106,7 +108,7 @@ class CustomerControllerTest {
     }
 
     @Test
-    void _04_ShouldReturnForbidden_WhenCreatingCustomerWithoutAuth() throws Exception {
+    void _04_ShouldReturnUnauthorized_WhenCreatingCustomerWithoutAuth() throws Exception {
         CustomerRequest request =
                 new CustomerRequest("John", "Doe", "0123456789", "john.doe@example.com", "1 Main Street");
 
@@ -114,7 +116,9 @@ class CustomerControllerTest {
                         .with(anonymous())
                         .contentType("application/json")
                         .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data.title").value("Unauthorized"));
     }
 
     @Test
@@ -163,9 +167,9 @@ class CustomerControllerTest {
     }
 
     @Test
-    void _08_ShouldReturnForbidden_WhenDeletingCustomerWithoutAuth() throws Exception {
+    void _08_ShouldReturnUnauthorized_WhenDeletingCustomerWithoutAuth() throws Exception {
         mockMvc.perform(delete("/api/v1/customers/{id}", 1L).with(anonymous()))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

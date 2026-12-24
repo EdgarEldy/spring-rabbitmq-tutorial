@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.edgareldy.springrabbitmqtutorial.common.exception.ResourceNotFoundException;
 import com.edgareldy.springrabbitmqtutorial.common.security.JwtService;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAccessDeniedHandler;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAuthenticationEntryPoint;
 import com.edgareldy.springrabbitmqtutorial.orderservice.config.SecurityConfig;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.category.CategoryRequest;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.category.CategoryResponse;
@@ -47,7 +49,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @ExtendWith(SpringExtension.class)
 @WebMvcTest(CategoryController.class)
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class})
 class CategoryControllerTest {
 
     private static final String VALID_TOKEN = "valid-token";
@@ -104,14 +106,16 @@ class CategoryControllerTest {
     }
 
     @Test
-    void _04_ShouldReturnForbidden_WhenCreatingCategoryWithoutAuth() throws Exception {
+    void _04_ShouldReturnUnauthorized_WhenCreatingCategoryWithoutAuth() throws Exception {
         CategoryRequest request = new CategoryRequest("Electronics");
 
         mockMvc.perform(post("/api/v1/categories")
                         .with(anonymous())
                         .contentType("application/json")
                         .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data.title").value("Unauthorized"));
     }
 
     @Test
@@ -155,9 +159,9 @@ class CategoryControllerTest {
     }
 
     @Test
-    void _08_ShouldReturnForbidden_WhenDeletingCategoryWithoutAuth() throws Exception {
+    void _08_ShouldReturnUnauthorized_WhenDeletingCategoryWithoutAuth() throws Exception {
         mockMvc.perform(delete("/api/v1/categories/{id}", 1L).with(anonymous()))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

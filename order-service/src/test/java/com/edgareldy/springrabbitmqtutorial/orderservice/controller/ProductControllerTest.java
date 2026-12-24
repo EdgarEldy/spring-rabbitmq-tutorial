@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.edgareldy.springrabbitmqtutorial.common.exception.ResourceNotFoundException;
 import com.edgareldy.springrabbitmqtutorial.common.security.JwtService;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAccessDeniedHandler;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAuthenticationEntryPoint;
 import com.edgareldy.springrabbitmqtutorial.orderservice.config.SecurityConfig;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.product.ProductRequest;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.product.ProductResponse;
@@ -48,7 +50,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @ExtendWith(SpringExtension.class)
 @WebMvcTest(ProductController.class)
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class})
 class ProductControllerTest {
 
     private static final String VALID_TOKEN = "valid-token";
@@ -106,14 +108,16 @@ class ProductControllerTest {
     }
 
     @Test
-    void _04_ShouldReturnForbidden_WhenCreatingProductWithoutAuth() throws Exception {
+    void _04_ShouldReturnUnauthorized_WhenCreatingProductWithoutAuth() throws Exception {
         ProductRequest request = new ProductRequest(1L, "Laptop", BigDecimal.valueOf(999.99), 10);
 
         mockMvc.perform(post("/api/v1/products")
                         .with(anonymous())
                         .contentType("application/json")
                         .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data.title").value("Unauthorized"));
     }
 
     @Test
@@ -159,9 +163,9 @@ class ProductControllerTest {
     }
 
     @Test
-    void _08_ShouldReturnForbidden_WhenDeletingProductWithoutAuth() throws Exception {
+    void _08_ShouldReturnUnauthorized_WhenDeletingProductWithoutAuth() throws Exception {
         mockMvc.perform(delete("/api/v1/products/{id}", 1L).with(anonymous()))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

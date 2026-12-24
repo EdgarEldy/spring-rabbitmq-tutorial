@@ -8,3 +8,13 @@ CREATE TABLE stock (
     product_id     BIGINT NOT NULL UNIQUE,
     stock_quantity INT NOT NULL CHECK (stock_quantity >= 0)
 );
+
+-- order-service's own V1__init_schema.sql does not seed any product rows, so there is
+-- nothing concrete to mirror yet. These three rows use plausible product ids (1, 2, 3)
+-- so the stock endpoint and the consumer have something to decrement against as soon as
+-- order-service seeds matching products; add further rows here by hand whenever a new
+-- product is created there, since nothing synchronizes the two tables automatically.
+INSERT INTO stock (product_id, stock_quantity) VALUES
+    (1, 100),
+    (2, 50),
+    (3, 25);

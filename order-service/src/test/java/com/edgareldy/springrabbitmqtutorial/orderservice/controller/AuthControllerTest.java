@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.edgareldy.springrabbitmqtutorial.common.exception.BusinessRuleException;
 import com.edgareldy.springrabbitmqtutorial.common.security.JwtService;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAccessDeniedHandler;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAuthenticationEntryPoint;
 import com.edgareldy.springrabbitmqtutorial.orderservice.config.SecurityConfig;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.auth.AuthResponse;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.auth.LoginRequest;
@@ -38,7 +40,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @ExtendWith(SpringExtension.class)
 @WebMvcTest(AuthController.class)
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class})
 class AuthControllerTest {
 
     @Autowired
