@@ -64,8 +64,8 @@ This tutorial deliberately stretches the order/inventory scenario to touch every
 - **Consumer acknowledgements and prefetch**: `inventory-service` uses **manual acknowledgement** (`AcknowledgeMode.MANUAL`), the message stays unacked, and therefore redeliverable, until the stock decrement succeeds, with an explicit, low `prefetch-count`.
 - **Delivery semantics**: **at-least-once** delivery. `StockService.decrementStock` must tolerate being called more than once for the same event; this tutorial calls out the idempotency gap rather than fully solving it (see [feature/inventory-service](#featureinventory-service)).
 - **Error handling: retry and dead-letter exchange (DLX)**: a message that keeps failing is retried a bounded number of times with backoff, then nacked without requeue, which RabbitMQ routes to `order-events-dlx` → `order-events-dlq`, a separate queue in the same `inventory-service`, so a chain of bad messages never blocks the main queue.
-- **Quorum queue**: `stock-decrement-queue` is declared as a **quorum queue** (Raft-replicated), RabbitMQ's modern recommendation for any queue whose messages must survive a node failure.
-- **Priority queue**: `stock-decrement-queue` also declares the `x-max-priority` argument (10 levels). `Order.priority` (`STANDARD` or `EXPRESS`) is mapped to the AMQP message's `priority` property when `OrderEventProducer` publishes: an `EXPRESS` order's event is set to a high priority so RabbitMQ prefers delivering it before queued `STANDARD` events once the queue has a backlog. A priority queue only changes delivery *order* under backlog; it does not bypass prefetch or acknowledgement.
+- **Quorum queue**: RabbitMQ's modern recommendation for any queue whose messages must survive a node failure is the quorum queue (Raft-replicated). `stock-decrement-queue` does not use one, for a concrete reason named below; this tutorial still names the feature here rather than skipping it, since no other queue in this tutorial is a realistic candidate either (every other queue is either non-critical, like the notification queues, or structurally incompatible with quorum mode, like the TTL wait queue).
+- **Priority queue**: `stock-decrement-queue` declares the `x-max-priority` argument (10 levels), which requires it to be a **classic queue**, not a quorum queue: RabbitMQ rejects `x-max-priority` on a quorum queue outright at declare time (`PRECONDITION_FAILED`), since quorum queues have no message-priority feature at all. `Order.priority` (`STANDARD` or `EXPRESS`) is mapped to the AMQP message's `priority` property when `OrderEventProducer` publishes: an `EXPRESS` order's event is set to a high priority so RabbitMQ prefers delivering it before queued `STANDARD` events once the queue has a backlog. A priority queue only changes delivery *order* under backlog; it does not bypass prefetch or acknowledgement.
 - **Message TTL + DLX used for scheduling, not just for errors**: the same dead-letter mechanism from error handling has a second, unrelated use: delaying work. Alongside the stock decrement, `order-service` publishes a copy of the order to `order-cancellation-wait-queue`, a queue with **no consumer** and a per-message **TTL** (e.g. 15 minutes) and its own `x-dead-letter-exchange`. Nothing ever reads that queue directly; messages simply sit there until their TTL expires, at which point RabbitMQ dead-letters them into `order-cancellation-queue`, consumed by `OrderCancellationConsumer`, which auto-cancels the order if it is still `PENDING`. This is the classic "TTL + DLX as a poor-man's delayed message / scheduler" pattern, worth naming explicitly as a second reason DLX topology shows up in a RabbitMQ codebase, distinct from the retry/error-handling DLX above.
 - **Request/reply over AMQP (RPC)**: covered separately, and deliberately kept out of the main event-driven flow; see [Bonus: RPC over AMQP (optional)](#bonus-rpc-over-amqp-optional) for why and how.
 
@@ -120,7 +120,7 @@ A small, hand-rolled JWT setup, not a dedicated `auth-service` nor Spring Cloud 
                                                      │     priority set from Order.priority
                                                      │          │
                                                      │          ▼
-                                                     │     stock-decrement-queue (quorum,
+                                                     │     stock-decrement-queue (classic,
                                                      │     priority-aware) ──▶ inventory-service
                                                      │
                                                      ├─▶ order-notifications-exchange (fanout)
@@ -291,7 +291,7 @@ spring-rabbitmq-tutorial/
 │       │   │   ├── config/
 │       │   │   │   ├── OpenApiConfig.java
 │       │   │   │   ├── SecurityConfig.java    (validates the JWT, no login endpoint)
-│       │   │   │   ├── RabbitMQConfig.java    (stock-decrement-queue: quorum + x-max-priority,
+│       │   │   │   ├── RabbitMQConfig.java    (stock-decrement-queue: classic queue + x-max-priority,
 │       │   │   │                                binding, DLX topology, listener container factory;
 │       │   │   │                                feature/rpc-bonus adds the RPC request queue here)
 │       │   │   ├── entity/Stock.java
@@ -311,9 +311,15 @@ spring-rabbitmq-tutorial/
 │           ├── service/
 │           └── messaging/ (consumer tests, manual ack, priority ordering, DLQ,
 │                            Testcontainers RabbitMQ)
-├── docker-compose.yml   (order-service + inventory-service + PostgreSQL + RabbitMQ)
+├── integration-tests/
+│   ├── pom.xml   (no main sources, test-only module)
+│   └── src/test/java/com/edgareldy/springrabbitmqtutorial/integration/
+│       ├── OrderInventoryIntegrationTest.java   (the 5 feature/integration scenarios)
+│       └── support/ (HttpApiClient, RabbitManagementClient, IntegrationRequests)
+├── docker-compose.yml      (order-service + inventory-service + PostgreSQL + RabbitMQ)
+├── docker-compose.it.yml   (dedicated, self-contained stack for OrderInventoryIntegrationTest)
 ├── .github/workflows/ci.yml
-├── pom.xml   (reactor aggregator: common-lib, order-service, inventory-service)
+├── pom.xml   (reactor aggregator: common-lib, order-service, inventory-service, integration-tests)
 └── README.md
 ```
 
@@ -329,7 +335,7 @@ Same principle as the rest of the series: every HTTP response, on both services,
 | Service | JUnit 5 + Mockito | Business rules, with repository/producer dependencies mocked | each service's `service/` test package |
 | Controller | `@WebMvcTest` | HTTP status codes, payload shape, JWT-protected vs public routes | each service's `controller/` test package |
 | Messaging | Testcontainers RabbitMQ | `order-service`: publish + confirms/returns, fanout delivery to both notification queues, TTL+DLX cancellation. `inventory-service`: consumption, manual ack, priority ordering under backlog, DLQ routing | each service's `messaging/` test package |
-| Integration | `@SpringBootTest`, both services' contexts, one shared Testcontainers RabbitMQ + two Testcontainers Postgres | The full flow: register → login → create order → event consumed → stock decremented | `feature/integration` |
+| Integration | Testcontainers `ComposeContainer` driving `docker-compose.it.yml` (both services' real Docker images, their own throwaway postgres and rabbitmq), over HTTP and RabbitMQ's management HTTP API | The full flow: register → login → create order → event consumed → stock decremented, plus the DLQ, fanout, TTL+DLX cancellation and priority scenarios | `integration-tests` module, `feature/integration` |
 
 ### Test naming convention
 
@@ -352,17 +358,17 @@ scope `spring-boot-tutorial`'s own `feature/core-architecture` covers for its si
 
 ### Tasks
 
-- [ ] `common-lib`: `ApiResponse<T>`, `PageResponse<T>`
-- [ ] `common-lib`: `ResourceNotFoundException`, `BusinessRuleException`, `BaseExceptionHandler` each service's own `@RestControllerAdvice` extends
-- [ ] `common-lib`: `OrderCreatedEvent` (`orderId`, `productId`, `quantity`, `priority`): the one message contract both services compile against, so a breaking change fails the whole monorepo build immediately, not silently in production
-- [ ] `common-lib`: `JwtService`: `generateToken(username)`, `validateToken(token)`, `extractUsername(token)`. HMAC-signed with a secret read from `JWT_SECRET`, used identically by `order-service` (issuing) and `inventory-service` (validating only)
-- [ ] Per service (`order-service` and `inventory-service`): `OpenApiConfig` (title, description, version), Actuator exposing `health`/`info`/`metrics`, `application.yml` plus `-dev`/`-test`/`-prod` profiles
-- [ ] Per service: `GlobalExceptionHandler` (`@RestControllerAdvice` extending `common-lib`'s `BaseExceptionHandler`), wired early even though the only exceptions it can see yet are `ResourceNotFoundException`/`BusinessRuleException`/validation errors
-- [ ] Flyway `V1__init_schema.sql` for `order_db` (`categories`, `products`, `customers`, `orders`, `users` tables with FKs) and a separate `V1__init_schema.sql` for `inventory_db` (`stock` table), created before any JPA entity exists for them
-- [ ] `Dockerfile` per service (multi-stage: Maven build, then a JRE-only runtime image)
-- [ ] `docker-compose.yml`: `order-service` + `inventory-service` + PostgreSQL (two databases) + RabbitMQ (with the management plugin), reading `.env`
-- [ ] `.env.example`: `JWT_SECRET`, `DB_*` for both services, `RABBITMQ_*`
-- [ ] `.github/workflows/ci.yml`: builds and tests the Maven reactor on every push/PR
+- [x] `common-lib`: `ApiResponse<T>`, `PageResponse<T>`
+- [x] `common-lib`: `ResourceNotFoundException`, `BusinessRuleException`, `BaseExceptionHandler` each service's own `@RestControllerAdvice` extends
+- [x] `common-lib`: `OrderCreatedEvent` (`orderId`, `productId`, `quantity`, `priority`): the one message contract both services compile against, so a breaking change fails the whole monorepo build immediately, not silently in production
+- [x] `common-lib`: `JwtService`: `generateToken(username)`, `validateToken(token)`, `extractUsername(token)`. HMAC-signed with a secret read from `JWT_SECRET`, used identically by `order-service` (issuing) and `inventory-service` (validating only)
+- [x] Per service (`order-service` and `inventory-service`): `OpenApiConfig` (title, description, version), Actuator exposing `health`/`info`/`metrics`, `application.yml` plus `-dev`/`-test`/`-prod` profiles
+- [x] Per service: `GlobalExceptionHandler` (`@RestControllerAdvice` extending `common-lib`'s `BaseExceptionHandler`), wired early even though the only exceptions it can see yet are `ResourceNotFoundException`/`BusinessRuleException`/validation errors
+- [x] Flyway `V1__init_schema.sql` for `order_db` (`categories`, `products`, `customers`, `orders`, `users` tables with FKs) and a separate `V1__init_schema.sql` for `inventory_db` (`stock` table), created before any JPA entity exists for them
+- [x] `Dockerfile` per service (multi-stage: Maven build, then a JRE-only runtime image)
+- [x] `docker-compose.yml`: `order-service` + `inventory-service` + RabbitMQ (with the management plugin) + the two databases created inside the host's already-running shared PostgreSQL container, reading `.env`
+- [x] `.env.example`: `JWT_SECRET`, `DB_*` for both services, `RABBITMQ_*`
+- [x] `.github/workflows/ci.yml`: builds and tests the Maven reactor on every push/PR
 
 ### Configuration notes
 
@@ -381,6 +387,10 @@ scope `spring-boot-tutorial`'s own `feature/core-architecture` covers for its si
   (with nothing behind their endpoints yet) from this branch onward, instead of only working
   once `feature/integration` finishes. `feature/integration` therefore no longer builds this
   infrastructure, only the end-to-end scenarios that exercise it.
+- **`docker-compose.yml` reuses an already-running shared PostgreSQL container** instead of
+  declaring its own, joining its Docker network and creating `order_db`/`inventory_db` inside
+  it on first run (`db-init`, a one-shot service). RabbitMQ, by contrast, still gets its own
+  container here, since nothing else in this tutorial's environment already provides one.
 
 ## feature/order-service
 
@@ -395,17 +405,17 @@ scope `spring-boot-tutorial`'s own `feature/core-architecture` covers for its si
 
 ### Tasks
 
-- [ ] `Category`, `Product` (with `stockQuantity`), `Customer`, `Order` (with `status`, `priority`), `User` entities + repositories
-- [ ] DTOs, MapStruct mappers
-- [ ] `AuthController`/`AuthService`: register (BCrypt hash), login (issues JWT via `common-lib`'s `JwtService`)
-- [ ] `JwtAuthFilter` (`OncePerRequestFilter`): extracts and validates the bearer token, sets the security context; `SecurityConfig` permits `GET` and `/api/v1/auth/**`, requires authentication on every write
-- [ ] `CategoryService`/`ProductService`/`CustomerService`/`OrderService` (+ impl), REST controllers
-- [ ] `OrderServiceImpl.create`: checks `product.stockQuantity >= quantity` (`BusinessRuleException` otherwise, using the **cached** value only), computes `total`, persists the order with its `priority`
-- [ ] `RabbitMQConfig`: declares `order-events-exchange` (`TopicExchange`, no queue/binding, that topology belongs to the consumer), `order-notifications-exchange` (`FanoutExchange`) with its two bound queues (`order-email-notification-queue`, `order-sms-notification-queue`), and the `order-cancellation-wait-queue`/`order-cancellation-exchange`/`order-cancellation-queue` TTL+DLX topology
-- [ ] `OrderEventProducer`: after the order transaction commits (`TransactionSynchronizationManager`), publishes (1) `OrderCreatedEvent` to `order-events-exchange` with routing key `order.created` and an AMQP message priority derived from `Order.priority`, publisher confirms + mandatory returns enabled; (2) the same notification payload to `order-notifications-exchange`; (3) a copy to `order-cancellation-wait-queue` with a per-message TTL
-- [ ] `EmailNotificationConsumer`/`SmsNotificationConsumer` (`@RabbitListener`, one per fanout queue): log what each channel would send
-- [ ] `OrderCancellationConsumer` (`@RabbitListener` on `order-cancellation-queue`): reloads the order, flips `status` to `CANCELLED` only if it is still `PENDING`, no-ops otherwise
-- [ ] Unit, controller and messaging tests, including fanout delivery to both notification queues and a short-TTL test proving the cancellation path fires
+- [x] `Category`, `Product` (with `stockQuantity`), `Customer`, `Order` (with `status`, `priority`), `User` entities + repositories
+- [x] DTOs, MapStruct mappers
+- [x] `AuthController`/`AuthService`: register (BCrypt hash), login (issues JWT via `common-lib`'s `JwtService`)
+- [x] `JwtAuthFilter` (`OncePerRequestFilter`): extracts and validates the bearer token, sets the security context; `SecurityConfig` permits `GET` and `/api/v1/auth/**`, requires authentication on every write
+- [x] `CategoryService`/`ProductService`/`CustomerService`/`OrderService` (+ impl), REST controllers
+- [x] `OrderServiceImpl.create`: checks `product.stockQuantity >= quantity` (`BusinessRuleException` otherwise, using the **cached** value only), computes `total`, persists the order with its `priority`
+- [x] `RabbitMQConfig`: declares `order-events-exchange` (`TopicExchange`, no queue/binding, that topology belongs to the consumer), `order-notifications-exchange` (`FanoutExchange`) with its two bound queues (`order-email-notification-queue`, `order-sms-notification-queue`), and the `order-cancellation-wait-queue`/`order-cancellation-exchange`/`order-cancellation-queue` TTL+DLX topology
+- [x] `OrderEventProducer`: after the order transaction commits (`TransactionSynchronizationManager`), publishes (1) `OrderCreatedEvent` to `order-events-exchange` with routing key `order.created` and an AMQP message priority derived from `Order.priority`, publisher confirms + mandatory returns enabled; (2) the same notification payload to `order-notifications-exchange`; (3) a copy to `order-cancellation-wait-queue` with a per-message TTL
+- [x] `EmailNotificationConsumer`/`SmsNotificationConsumer` (`@RabbitListener`, one per fanout queue): log what each channel would send
+- [x] `OrderCancellationConsumer` (`@RabbitListener` on `order-cancellation-queue`): reloads the order, flips `status` to `CANCELLED` only if it is still `PENDING`, no-ops otherwise
+- [x] Unit, controller and messaging tests, including fanout delivery to both notification queues and a short-TTL test proving the cancellation path fires
 
 ### Configuration notes
 
@@ -424,37 +434,60 @@ scope `spring-boot-tutorial`'s own `feature/core-architecture` covers for its si
 
 ### Tasks
 
-- [ ] `Stock` entity + repository, migration `V1__init_schema.sql` (seeded to match `order-service`'s initial product data, see note below)
-- [ ] `RabbitMQConfig`: `stock-decrement-queue` declared as a **quorum queue** with `x-max-priority` (10), `x-dead-letter-exchange`/`x-dead-letter-routing-key` arguments, bound to `order-events-exchange` on `order.created`, plus the dead-letter topology (`order-events-dlx`, `order-events-dlq`)
-- [ ] `SimpleRabbitListenerContainerFactory`: `AcknowledgeMode.MANUAL`, a small explicit `prefetch-count`, retry advice (bounded attempts, backoff) ending in `RejectAndDontRequeueRecoverer`
-- [ ] `OrderEventConsumer` (`@RabbitListener` on `stock-decrement-queue`): calls `StockService.decrementStock(productId, quantity)`, acks manually on success
-- [ ] `StockService`/`StockServiceImpl`: decrements `stock_quantity`, throws a business exception if it would go negative (caught, logged, message dead-lettered: a negative decrement is not retried, since retrying would never succeed)
-- [ ] `OrderEventDlqConsumer`: consumes `order-events-dlq`, logs the final failure including the `x-death` header
-- [ ] `JwtAuthFilter`/`SecurityConfig`: validates the bearer JWT using the same `common-lib` `JwtService` and the same `JWT_SECRET` value as `order-service`. **No login endpoint, no `users` table, no dependency on `order-service` being reachable** to validate a token
-- [ ] `StockController`/`StockService.findByProductId`: the one read endpoint
-- [ ] Unit, controller, and messaging tests (manual ack happy path, DLQ routing on a simulated exception, `EXPRESS` events overtaking queued `STANDARD` ones under backlog)
+- [x] `Stock` entity + repository, migration `V1__init_schema.sql` (seeded with plausible product ids, see note below: `order-service`'s own seed data does not exist yet)
+- [x] `RabbitMQConfig`: `stock-decrement-queue` declared as a **classic durable queue** (not quorum: see configuration note below) with `x-max-priority` (10), `x-dead-letter-exchange`/`x-dead-letter-routing-key` arguments, bound to `order-events-exchange` on `order.created`, plus the dead-letter topology (`order-events-dlx`, `order-events-dlq`)
+- [x] `SimpleRabbitListenerContainerFactory`: `AcknowledgeMode.MANUAL`, a small explicit `prefetch-count`, retry advice (bounded attempts, backoff) ending in `RejectAndDontRequeueRecoverer`
+- [x] `OrderEventConsumer` (`@RabbitListener` on `stock-decrement-queue`): calls `StockService.decrementStock(productId, quantity)`, acks manually on success
+- [x] `StockService`/`StockServiceImpl`: decrements `stock_quantity`, throws a business exception if it would go negative (uncaught here, so the message is left unacked and dead-lettered by the listener's retry advice: a negative decrement is not retried, since retrying would never succeed)
+- [x] `OrderEventDlqConsumer`: consumes `order-events-dlq`, logs the final failure including the `x-death` header
+- [x] `JwtAuthFilter`/`SecurityConfig`: validates the bearer JWT using the same `common-lib` `JwtService` and the same `JWT_SECRET` value as `order-service`. **No login endpoint, no `users` table, no dependency on `order-service` being reachable** to validate a token
+- [x] `StockController`/`StockService.findByProductId`: the one read endpoint
+- [x] Unit, controller, and messaging tests (manual ack happy path, DLQ routing on a simulated exception, `EXPRESS` events overtaking queued `STANDARD` ones under backlog)
 
 ### Configuration notes
 
+- **`stock-decrement-queue` is a classic queue, not a quorum queue.** RabbitMQ rejects the `x-max-priority` argument on a quorum queue at declare time (`PRECONDITION_FAILED`), verified against a real RabbitMQ 3.13 broker: quorum queues have no message-priority feature at all, so the two cannot coexist on one queue. Between the two concepts this queue was meant to demonstrate, priority ordering under backlog was kept, since `OrderEventProducer` (`feature/order-service`) already sets the AMQP message priority from `Order.priority`; the quorum/Raft-replication durability guarantee is not demonstrated on this queue as a result; see also the [RabbitMQ fundamentals](#rabbitmq-fundamentals) section.
 - **This is the only place `stock_quantity` is ever decremented.** `order-service`'s cached copy is read-only input to a business check; the authoritative write lives here, exactly once, in `StockServiceImpl`.
 - **At-least-once delivery means `decrementStock` can run more than once for the same order.** This tutorial does not implement idempotency (e.g. a processed-order-ids table on this side); called out as a known, deliberate limitation, consistent with the rest of the series.
 - **No login here on purpose.** The JWT validation filter is intentionally the *only* security artifact in this service; proving the token survives the service boundary is the whole point of the [Authentication](#authentication) section, and adding a second login endpoint here would undercut that.
-- **`stock.product_id` is seeded, not synchronized.** Since there is no synchronous call between the two services, `inventory-service`'s `V1__init_schema.sql` seeds `stock` rows with the same product ids `order-service`'s own seed data uses. A product created later in `order-service` has no corresponding `stock` row until one is added here manually: a real limitation of a two-service, event-only design, named rather than hidden.
+- **`stock.product_id` is seeded with plausible values, not synchronized.** `order-service`'s own `V1__init_schema.sql` seeds no product rows, so `inventory-service`'s `V1__init_schema.sql` seeds `stock` with plausible ids (1, 2, 3) instead, documented in the migration's own SQL comment. A product created later in `order-service` has no corresponding `stock` row until one is added here by hand: a real limitation of a two-service, event-only design, named rather than hidden.
 - **`x-max-priority` only has an effect while the queue has a backlog.** With no messages waiting, RabbitMQ delivers in publish order regardless of priority; the priority argument only changes which message is offered next once more than one is sitting in the queue.
 
 ## feature/integration
 
 ### Tasks
 
-- [ ] A `@SpringBootTest`-based integration spec that boots both services' contexts (or drives both over HTTP against `docker-compose.yml`, documented as the preferred approach for a true black-box test) against one shared Testcontainers RabbitMQ and two Testcontainers Postgres instances
-- [ ] End-to-end scenario: register → login → create an order for a known product → poll `inventory-service`'s stock endpoint (same JWT) until the decrement is observed → assert the new `stock_quantity`
-- [ ] A second scenario exercising the dead-letter path: force `StockServiceImpl` to throw, assert the message lands in `order-events-dlq` and the stock is left untouched
-- [ ] A third scenario exercising fanout: create an order, assert both `order-email-notification-queue` and `order-sms-notification-queue` each receive their own copy of the notification
-- [ ] A fourth scenario exercising the TTL+DLX cancellation path: create an order against a queue configured with a short test TTL, wait past it, assert the order's `status` becomes `CANCELLED`
-- [ ] A fifth scenario exercising priority: queue several `STANDARD` orders while `inventory-service`'s listener is paused, then one `EXPRESS` order, resume the listener, and assert the `EXPRESS` order's stock is decremented first
+- [x] A black box integration spec, `OrderInventoryIntegrationTest` in the new `integration-tests`
+      module, that drives both services over HTTP (plus RabbitMQ's own management HTTP API for
+      the assertions no HTTP endpoint can answer) against `docker-compose.it.yml`, a dedicated,
+      self-contained compose file started by Testcontainers' `ComposeContainer` for the test's
+      lifetime: the preferred true black-box approach, over booting both
+      `@SpringBootApplication`s in one JVM. `docker-compose.it.yml` brings its own throwaway
+      postgres and rabbitmq rather than one shared Testcontainers RabbitMQ/Postgres pair, since
+      the root `docker-compose.yml` reuses an already-running shared postgres container a test
+      (or CI) cannot assume exists
+- [x] End-to-end scenario: register → login → create an order for a known product → poll
+      `inventory-service`'s stock endpoint (same JWT) until the decrement is observed → assert
+      the new `stock_quantity`
+- [x] A second scenario exercising the dead-letter path: an order whose quantity order-service's
+      own cached `Product.stockQuantity` accepts but inventory-service's lower authoritative
+      stock cannot (the README's accepted staleness/drift trade-off), asserting the message
+      lands in `order-events-dlq` and the stock is left untouched
+- [x] A third scenario exercising fanout: create an order, assert both
+      `order-email-notification-queue` and `order-sms-notification-queue` each receive their own
+      copy of the notification
+- [x] A fourth scenario exercising the TTL+DLX cancellation path: create an order against a short
+      8 second test-only `app.order-cancellation-ttl-ms` (versus the 15 minute production
+      default), wait past it, assert the order's `status` becomes `CANCELLED`
+- [x] A fifth scenario exercising priority: queue several `STANDARD` orders while
+      `inventory-service`'s listener connection is forcibly closed through RabbitMQ's management
+      API (this test's black-box stand-in for pausing a `@RabbitListener` container from outside
+      its own process), then one `EXPRESS` order, and assert the `EXPRESS` order's stock is
+      decremented first
 
-`docker-compose.yml` and `.env.example` already exist from `feature/core-architecture`; this
-branch only adds end-to-end scenarios that run against that infrastructure, it does not build it.
+`docker-compose.yml` and `.env.example` already exist from `feature/core-architecture` and are
+untouched by this branch; `docker-compose.it.yml` is new, built specifically for
+`OrderInventoryIntegrationTest`, reusing both services' existing Dockerfiles.
 
 ## Bonus: RPC over AMQP (optional)
 
@@ -467,10 +500,10 @@ Everything above stays event-driven on purpose: `order-service` never waits on a
 
 ### Tasks
 
-- [ ] `inventory-service`: `stock-check-rpc-queue` (classic queue, no DLX needed for a short-lived request) and `StockCheckRpcConsumer`
-- [ ] `order-service`: `StockCheckRpcClient` using `RabbitTemplate.convertSendAndReceive(...)`, a short reply timeout, and a documented fallback to the cached value on timeout
-- [ ] A test proving a request gets the live stock back, and a second test proving a timeout (listener paused) falls back correctly
-- [ ] A short note in the branch's own description explaining why this stays off the main order flow rather than replacing the cached stock check
+- [x] `inventory-service`: `stock-check-rpc-queue` (classic queue, no DLX needed for a short-lived request) and `StockCheckRpcConsumer`
+- [x] `order-service`: `StockCheckRpcClient` using `RabbitTemplate.convertSendAndReceive(...)`, a short reply timeout, and a documented fallback to the cached value on timeout
+- [x] A test proving a request gets the live stock back (`StockCheckRpcConsumerTest`, inventory-service, against a real seeded `stock_quantity`), and a second test proving a timeout (no responder, the externally observable equivalent of a paused listener) falls back correctly (`StockCheckRpcClientTest`, order-service)
+- [x] A short note in the branch's own description explaining why this stays off the main order flow rather than replacing the cached stock check: see `StockCheckRpcClient`'s own Javadoc, and the paragraph above this checklist. `StockCheckRpcClient` is never called from `OrderServiceImpl.create`; it exists only as a demonstrated, tested pattern
 
 ## Order of work
 

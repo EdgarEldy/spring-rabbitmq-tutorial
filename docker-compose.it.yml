@@ -1,0 +1,110 @@
+name: spring-rabbitmq-tutorial-it
+
+# Self-contained stack used only by integration-tests (OrderInventoryIntegrationTest), started
+# and stopped by Testcontainers' ComposeContainer for the lifetime of that test class.
+#
+# Deliberately independent from the root docker-compose.yml: that file reuses an
+# already-running shared "postgres" container on an external "dev_default" network, a
+# convenience for local dev but not something a test (or CI) can assume exists. This file
+# brings its own throwaway postgres and rabbitmq instead, and does not publish any fixed host
+# port: every "ports:" entry lists the container port only, so Docker assigns a free host port
+# and ComposeContainer discovers it, avoiding collisions with a developer's already-running
+# dev stack on the same machine.
+#
+# app.order-cancellation-ttl-ms is overridden here to 8 seconds (versus the 15 minute
+# production default in OrderEventProducer) so the TTL+DLX cancellation scenario does not have
+# to wait a quarter of an hour; every other order created during the test run is also subject
+# to this short TTL, which is harmless since no other scenario re-checks an order's status
+# after its own assertions complete.
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  db-init:
+    image: postgres:16
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: postgres
+    entrypoint:
+      - bash
+      - -c
+      - |
+        psql -h postgres -U postgres -tc "SELECT 1 FROM pg_database WHERE datname = 'order_db'" | grep -q 1 \
+          || psql -h postgres -U postgres -c "CREATE DATABASE order_db"
+        psql -h postgres -U postgres -tc "SELECT 1 FROM pg_database WHERE datname = 'inventory_db'" | grep -q 1 \
+          || psql -h postgres -U postgres -c "CREATE DATABASE inventory_db"
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672"
+      - "15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  order-service:
+    build:
+      context: .
+      dockerfile: order-service/Dockerfile
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://postgres:5432/order_db
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      JWT_SECRET: integration-test-jwt-secret-shared-by-both-services-0123456789
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: guest
+      RABBITMQ_PASSWORD: guest
+      APP_ORDER_CANCELLATION_TTL_MS: "8000"
+    ports:
+      - "8080"
+
+  inventory-service:
+    build:
+      context: .
+      dockerfile: inventory-service/Dockerfile
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://postgres:5432/inventory_db
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      JWT_SECRET: integration-test-jwt-secret-shared-by-both-services-0123456789
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: guest
+      RABBITMQ_PASSWORD: guest
+    ports:
+      - "8081"
