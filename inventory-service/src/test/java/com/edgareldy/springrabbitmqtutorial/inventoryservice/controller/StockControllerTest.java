@@ -58,7 +58,9 @@ class StockControllerTest {
     @Test
     void _01_ShouldReturnUnauthorized_WhenNoTokenProvided() throws Exception {
         mockMvc.perform(get("/api/v1/stock/{productId}", 1L))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.data.title").value("Unauthorized"));
     }
 
     @Test
