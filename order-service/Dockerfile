@@ -6,10 +6,15 @@ FROM maven:3.9-eclipse-temurin-17 AS build
 WORKDIR /workspace
 
 # Copy the poms first so Maven's dependency cache layer only invalidates when
-# dependencies change, not on every source edit.
+# dependencies change, not on every source edit. Every module declared in the root pom.xml
+# needs its own pom.xml present here, even one this image never builds (inventory-service,
+# integration-tests): Maven validates the whole reactor's module graph before -pl filters it
+# down to the one module this stage actually compiles.
 COPY pom.xml .
 COPY common-lib/pom.xml common-lib/pom.xml
 COPY order-service/pom.xml order-service/pom.xml
+COPY inventory-service/pom.xml inventory-service/pom.xml
+COPY integration-tests/pom.xml integration-tests/pom.xml
 RUN mvn -B -pl order-service -am dependency:go-offline
 
 COPY common-lib/src common-lib/src
