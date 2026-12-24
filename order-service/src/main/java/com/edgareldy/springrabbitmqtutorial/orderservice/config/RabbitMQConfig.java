@@ -11,6 +11,7 @@ import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -25,6 +26,15 @@ import org.springframework.context.annotation.Configuration;
  * {@code FanoutExchange} are used anywhere in this tutorial, never a plain
  * {@code DirectExchange}: a topic binding with a literal routing key already
  * behaves like a direct one.
+ * <p>
+ * {@code rabbitTemplate}'s reply timeout is also set here, for the optional
+ * {@code StockCheckRpcClient} RPC demo: it only affects
+ * {@code convertSendAndReceive}, the one synchronous call site in this
+ * service, never the fire-and-forget {@code convertAndSend} calls
+ * {@code OrderEventProducer} uses for the main, event-driven flow.
+ * {@code stock-check-rpc-queue} itself is declared by inventory-service, the
+ * consumer, exactly like {@code stock-decrement-queue}: this service only
+ * needs the queue's name as a routing key on the default exchange.
  * <p>
  * Created edgar.muhamyangabo on 12/23/26
  * Author : edgar.muhamyangabo
@@ -109,10 +119,14 @@ public class RabbitMQConfig {
     }
 
     @Bean
-    public RabbitTemplate rabbitTemplate(ConnectionFactory connectionFactory, Jackson2JsonMessageConverter converter) {
+    public RabbitTemplate rabbitTemplate(
+            ConnectionFactory connectionFactory,
+            Jackson2JsonMessageConverter converter,
+            @Value("${app.stock-check-rpc-timeout-ms:2000}") long stockCheckRpcTimeoutMs) {
         RabbitTemplate template = new RabbitTemplate(connectionFactory);
         template.setMessageConverter(converter);
         template.setMandatory(true);
+        template.setReplyTimeout(stockCheckRpcTimeoutMs);
         template.setConfirmCallback((correlationData, ack, cause) -> {
             if (!ack) {
                 log.warn("RabbitMQ did not confirm message {}: {}", correlationData, cause);

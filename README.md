@@ -500,10 +500,10 @@ Everything above stays event-driven on purpose: `order-service` never waits on a
 
 ### Tasks
 
-- [ ] `inventory-service`: `stock-check-rpc-queue` (classic queue, no DLX needed for a short-lived request) and `StockCheckRpcConsumer`
-- [ ] `order-service`: `StockCheckRpcClient` using `RabbitTemplate.convertSendAndReceive(...)`, a short reply timeout, and a documented fallback to the cached value on timeout
-- [ ] A test proving a request gets the live stock back, and a second test proving a timeout (listener paused) falls back correctly
-- [ ] A short note in the branch's own description explaining why this stays off the main order flow rather than replacing the cached stock check
+- [x] `inventory-service`: `stock-check-rpc-queue` (classic queue, no DLX needed for a short-lived request) and `StockCheckRpcConsumer`
+- [x] `order-service`: `StockCheckRpcClient` using `RabbitTemplate.convertSendAndReceive(...)`, a short reply timeout, and a documented fallback to the cached value on timeout
+- [x] A test proving a request gets the live stock back (`StockCheckRpcConsumerTest`, inventory-service, against a real seeded `stock_quantity`), and a second test proving a timeout (no responder, the externally observable equivalent of a paused listener) falls back correctly (`StockCheckRpcClientTest`, order-service)
+- [x] A short note in the branch's own description explaining why this stays off the main order flow rather than replacing the cached stock check: see `StockCheckRpcClient`'s own Javadoc, and the paragraph above this checklist. `StockCheckRpcClient` is never called from `OrderServiceImpl.create`; it exists only as a demonstrated, tested pattern
 
 ## Order of work
 
