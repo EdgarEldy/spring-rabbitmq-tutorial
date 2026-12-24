@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.edgareldy.springrabbitmqtutorial.common.exception.ResourceNotFoundException;
 import com.edgareldy.springrabbitmqtutorial.common.security.JwtService;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAccessDeniedHandler;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAuthenticationEntryPoint;
 import com.edgareldy.springrabbitmqtutorial.inventoryservice.config.SecurityConfig;
 import com.edgareldy.springrabbitmqtutorial.inventoryservice.dto.stock.StockResponse;
 import com.edgareldy.springrabbitmqtutorial.inventoryservice.service.StockService;
@@ -34,7 +36,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @ExtendWith(SpringExtension.class)
 @WebMvcTest(StockController.class)
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class})
 class StockControllerTest {
 
     private static final String VALID_TOKEN = "valid-token";
@@ -54,9 +56,9 @@ class StockControllerTest {
     }
 
     @Test
-    void _01_ShouldReturnForbidden_WhenNoTokenProvided() throws Exception {
+    void _01_ShouldReturnUnauthorized_WhenNoTokenProvided() throws Exception {
         mockMvc.perform(get("/api/v1/stock/{productId}", 1L))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -84,11 +86,11 @@ class StockControllerTest {
     }
 
     @Test
-    void _04_ShouldReturnForbidden_WhenTokenIsInvalid() throws Exception {
+    void _04_ShouldReturnUnauthorized_WhenTokenIsInvalid() throws Exception {
         when(jwtService.validateToken("bad-token")).thenReturn(false);
 
         mockMvc.perform(get("/api/v1/stock/{productId}", 1L)
                         .header("Authorization", "Bearer bad-token"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 }
