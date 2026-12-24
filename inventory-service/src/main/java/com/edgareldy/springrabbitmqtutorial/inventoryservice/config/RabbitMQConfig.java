@@ -57,6 +57,20 @@ import org.springframework.retry.interceptor.RetryOperationsInterceptor;
  * story is still demonstrated elsewhere conceptually, just not achievable on
  * this specific queue alongside priority.
  * <p>
+ * {@code stock-check-rpc-queue} backs the optional request/reply (RPC) demo
+ * (see {@code StockCheckRpcConsumer}): a plain classic queue with no DLX,
+ * since a short-lived synchronous request that is never answered simply
+ * leaves the caller to time out and fall back, rather than needing a retry
+ * or dead-letter story of its own. It is served by its own, much simpler
+ * {@code rpcRabbitListenerContainerFactory} (default auto-acknowledge mode,
+ * no retry advice) instead of the manual-ack/retry factory above, which
+ * exists specifically for the at-least-once stock decrement path and would
+ * be the wrong fit here. {@code jsonMessageConverter} additionally trusts
+ * {@code java.lang} so a plain {@code Long}/{@code Integer} RPC payload
+ * deserializes without needing a shared request/response type in
+ * {@code common-lib}, which would break the rule that
+ * {@code OrderCreatedEvent} is the only cross-service message contract.
+ * <p>
  * Created edgar.muhamyangabo on 12/23/26
  * Author : edgar.muhamyangabo
  * Date : 12/23/26
@@ -76,6 +90,8 @@ public class RabbitMQConfig {
     public static final String ORDER_EVENTS_DLX = "order-events-dlx";
     public static final String ORDER_EVENTS_DLQ = "order-events-dlq";
     public static final String ORDER_EVENTS_DLQ_ROUTING_KEY = "order.created.dlq";
+
+    public static final String STOCK_CHECK_RPC_QUEUE = "stock-check-rpc-queue";
 
     private static final int RETRY_MAX_ATTEMPTS = 3;
     private static final long RETRY_INITIAL_INTERVAL_MS = 500L;
@@ -122,12 +138,29 @@ public class RabbitMQConfig {
     }
 
     @Bean
+    public Queue stockCheckRpcQueue() {
+        return QueueBuilder.durable(STOCK_CHECK_RPC_QUEUE).build();
+    }
+
+    @Bean
+    public SimpleRabbitListenerContainerFactory rpcRabbitListenerContainerFactory(
+            ConnectionFactory connectionFactory,
+            Jackson2JsonMessageConverter converter) {
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        factory.setConnectionFactory(connectionFactory);
+        factory.setMessageConverter(converter);
+        return factory;
+    }
+
+    @Bean
     public Jackson2JsonMessageConverter jsonMessageConverter() {
         Jackson2JsonMessageConverter converter = new Jackson2JsonMessageConverter();
         // order-service's producer sets the __TypeId__ header to the fully-qualified
-        // OrderCreatedEvent class name; only that one common-lib package needs trusting here.
+        // OrderCreatedEvent class name; that is the one common-lib package every production
+        // message needs trusting for. java.lang is also trusted so the optional RPC demo's
+        // plain Long/Integer request and reply deserialize too, without a shared type.
         ((DefaultJackson2JavaTypeMapper) converter.getJavaTypeMapper())
-                .setTrustedPackages("com.edgareldy.springrabbitmqtutorial.common.event");
+                .setTrustedPackages("com.edgareldy.springrabbitmqtutorial.common.event", "java.lang");
         return converter;
     }
 
