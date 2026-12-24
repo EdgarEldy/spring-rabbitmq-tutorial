@@ -59,7 +59,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * drop the exact AMQP connection serving that listener's consumer. Spring AMQP's listener
  * container only resumes consuming once it reconnects, by default after
  * {@code spring.rabbitmq.listener.simple.recovery-interval} (5 seconds, left at its default in
- * {@code docker-compose.it.yml}), which is ample time to publish a handful of HTTP requests.
+ * {@code docker-compose.it.yml}), which is ample time to publish a handful of HTTP requests; the
+ * scenario also re-checks for an early reconnection right before publishing the EXPRESS order and
+ * closes the connection again if one is found, instead of relying solely on that 5-second margin.
  * The scenario is then designed so the assertion is a binary success/failure outcome rather
  * than a timing-sensitive read of interleaved stock values (see
  * {@code _05_ShouldProcessExpressOrderBeforeStandardBacklog}'s Javadoc for the exact reasoning),
@@ -257,15 +259,16 @@ class OrderInventoryIntegrationTest {
                 new BigDecimal("2.00"), 1000);
 
         pauseStockDecrementListener();
-        try {
-            for (int i = 0; i < 3; i++) {
-                createOrder(customerId, productId, 1, "STANDARD");
-            }
-            createOrder(customerId, productId, 25, "EXPRESS");
-        } finally {
-            // Nothing to resume explicitly: the listener container reconnects on its own once
-            // spring.rabbitmq.listener.simple.recovery-interval elapses.
+        for (int i = 0; i < 3; i++) {
+            createOrder(customerId, productId, 1, "STANDARD");
         }
+        // Re-close the connection right before the EXPRESS order in case the default
+        // recovery-interval (5s) already let the listener reconnect while the three STANDARD
+        // orders were being created, which would otherwise let it start draining the backlog
+        // before the EXPRESS event is even published. No explicit resume is needed either way:
+        // the listener container reconnects on its own once recovery-interval elapses.
+        pauseStockDecrementListenerIfReconnected();
+        createOrder(customerId, productId, 25, "EXPRESS");
 
         int stockQuantity = awaitStockQuantity(productId, 0, Duration.ofSeconds(30));
 
@@ -279,6 +282,11 @@ class OrderInventoryIntegrationTest {
                     "No consumer currently found on " + STOCK_DECREMENT_QUEUE + "; cannot pause it");
         }
         rabbitManagementClient.closeConnection(connectionName.get());
+    }
+
+    private void pauseStockDecrementListenerIfReconnected() {
+        rabbitManagementClient.findConsumerConnectionName(STOCK_DECREMENT_QUEUE)
+                .ifPresent(rabbitManagementClient::closeConnection);
     }
 
     private String registerAndLogin(String username, String email, String password) {
