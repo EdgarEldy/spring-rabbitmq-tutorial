@@ -50,7 +50,10 @@ public class RabbitManagementClient {
     public QueueMessageStats queueMessageStats(String queueName) {
         JsonNode queue = get("/api/queues/" + DEFAULT_VHOST + "/" + queueName);
         JsonNode stats = queue.path("message_stats");
-        return new QueueMessageStats(stats.path("publish").asLong(0L), stats.path("ack").asLong(0L));
+        return new QueueMessageStats(
+                stats.path("publish").asLong(0L),
+                stats.path("deliver_get").asLong(0L),
+                stats.path("ack").asLong(0L));
     }
 
     /**
@@ -78,13 +81,17 @@ public class RabbitManagementClient {
     public void closeConnection(String connectionName) {
         try {
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(baseUrl + "/api/connections/" + encode(connectionName)))
+                    .uri(URI.create(baseUrl + "/api/connections/" + encodePathSegment(connectionName)))
                     .timeout(REQUEST_TIMEOUT)
                     .header("Authorization", authorizationHeader)
                     .header("X-Reason", "integration-test-pause")
                     .DELETE()
                     .build();
-            httpClient.send(request, BodyHandlers.discarding());
+            HttpResponse<String> response = httpClient.send(request, BodyHandlers.ofString());
+            if (response.statusCode() != 204) {
+                throw new IllegalStateException("Expected 204 closing connection " + connectionName
+                        + " but got " + response.statusCode() + ": " + response.body());
+            }
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
@@ -114,7 +121,14 @@ public class RabbitManagementClient {
         }
     }
 
-    private String encode(String value) {
-        return java.net.URLEncoder.encode(value, StandardCharsets.UTF_8);
+    /**
+     * Percent-encodes one URL path segment (space as {@code %20}), unlike
+     * {@link java.net.URLEncoder#encode}, which produces {@code application/x-www-form-urlencoded}
+     * output (space as {@code +}) meant for query strings, not path segments. RabbitMQ connection
+     * names routinely contain spaces (for example {@code "10.0.0.1:52184 -> 10.0.0.2:5672"}), so
+     * using the form-encoded variant here silently 404s instead of closing the connection.
+     */
+    private String encodePathSegment(String value) {
+        return java.net.URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 }

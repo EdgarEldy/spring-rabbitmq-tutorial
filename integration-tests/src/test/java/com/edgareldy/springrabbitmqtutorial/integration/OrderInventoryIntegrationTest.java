@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.function.ToLongFunction;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
@@ -165,7 +166,13 @@ class OrderInventoryIntegrationTest {
 
         createOrder(customerId, productId, 200, null);
 
-        awaitQueuePublishIncrease(ORDER_EVENTS_DLQ, before.publishCount(), Duration.ofSeconds(20));
+        // order-events-dlq receives this message purely through dead-lettering, never through
+        // a client basic.publish, so its message_stats.publish counter never moves (verified
+        // empirically against RabbitMQ 3.13, see QueueMessageStats' Javadoc); deliver_get does
+        // increase once OrderEventDlqConsumer is handed the message.
+        awaitQueueMetricIncrease(
+                ORDER_EVENTS_DLQ, QueueMessageStats::deliverGetCount, before.deliverGetCount(),
+                Duration.ofSeconds(20));
 
         int stockQuantity = getStockQuantity(productId);
         assertThat(stockQuantity).isEqualTo(50);
@@ -181,8 +188,12 @@ class OrderInventoryIntegrationTest {
 
         createOrder(customerId, firstProductId, 1, null);
 
-        awaitQueuePublishIncrease(ORDER_EMAIL_NOTIFICATION_QUEUE, emailBefore.publishCount(), Duration.ofSeconds(15));
-        awaitQueuePublishIncrease(ORDER_SMS_NOTIFICATION_QUEUE, smsBefore.publishCount(), Duration.ofSeconds(15));
+        // Unlike order-events-dlq, these two queues receive the notification through a real
+        // client basic.publish (the fanout exchange), so message_stats.publish does increase.
+        awaitQueueMetricIncrease(ORDER_EMAIL_NOTIFICATION_QUEUE, QueueMessageStats::publishCount,
+                emailBefore.publishCount(), Duration.ofSeconds(15));
+        awaitQueueMetricIncrease(ORDER_SMS_NOTIFICATION_QUEUE, QueueMessageStats::publishCount,
+                smsBefore.publishCount(), Duration.ofSeconds(15));
 
         QueueMessageStats emailAfter = rabbitManagementClient.queueMessageStats(ORDER_EMAIL_NOTIFICATION_QUEUE);
         QueueMessageStats smsAfter = rabbitManagementClient.queueMessageStats(ORDER_SMS_NOTIFICATION_QUEUE);
@@ -343,18 +354,22 @@ class OrderInventoryIntegrationTest {
                 + ", last observed status was " + lastSeen);
     }
 
-    private void awaitQueuePublishIncrease(String queueName, long baselinePublishCount, Duration timeout) {
+    private void awaitQueueMetricIncrease(
+            String queueName,
+            ToLongFunction<QueueMessageStats> metric,
+            long baselineValue,
+            Duration timeout) {
         Instant deadline = Instant.now().plus(timeout);
-        long lastSeen = baselinePublishCount;
+        long lastSeen = baselineValue;
         while (Instant.now().isBefore(deadline)) {
-            lastSeen = rabbitManagementClient.queueMessageStats(queueName).publishCount();
-            if (lastSeen > baselinePublishCount) {
+            lastSeen = metric.applyAsLong(rabbitManagementClient.queueMessageStats(queueName));
+            if (lastSeen > baselineValue) {
                 return;
             }
             sleep(Duration.ofMillis(300));
         }
-        throw new AssertionError("Queue " + queueName + "'s publish counter never increased past "
-                + baselinePublishCount + ", last observed value was " + lastSeen);
+        throw new AssertionError("Queue " + queueName + "'s metric never increased past "
+                + baselineValue + ", last observed value was " + lastSeen);
     }
 
     private void sleep(Duration duration) {
