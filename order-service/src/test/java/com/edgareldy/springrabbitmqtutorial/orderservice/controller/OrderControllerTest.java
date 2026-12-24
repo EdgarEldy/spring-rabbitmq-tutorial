@@ -12,6 +12,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.edgareldy.springrabbitmqtutorial.common.exception.BusinessRuleException;
 import com.edgareldy.springrabbitmqtutorial.common.exception.ResourceNotFoundException;
 import com.edgareldy.springrabbitmqtutorial.common.security.JwtService;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAccessDeniedHandler;
+import com.edgareldy.springrabbitmqtutorial.common.security.RestAuthenticationEntryPoint;
 import com.edgareldy.springrabbitmqtutorial.orderservice.config.SecurityConfig;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.order.OrderRequest;
 import com.edgareldy.springrabbitmqtutorial.orderservice.dto.order.OrderResponse;
@@ -48,7 +50,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @ExtendWith(SpringExtension.class)
 @WebMvcTest(OrderController.class)
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class})
 class OrderControllerTest {
 
     private static final String VALID_TOKEN = "valid-token";
@@ -106,14 +108,14 @@ class OrderControllerTest {
     }
 
     @Test
-    void _04_ShouldReturnForbidden_WhenCreatingOrderWithoutAuth() throws Exception {
+    void _04_ShouldReturnUnauthorized_WhenCreatingOrderWithoutAuth() throws Exception {
         OrderRequest request = new OrderRequest(1L, 1L, 2, null);
 
         mockMvc.perform(post("/api/v1/orders")
                         .with(anonymous())
                         .contentType("application/json")
                         .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
